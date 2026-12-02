@@ -33,6 +33,7 @@ pub(super) fn pair(inner: Arc<Mutex<RequestStream>>) -> (H3Upgraded, UpgradedSen
             rx_fut: None,
             rx: Arc::new(rx),
             error_tx: Some(error_tx),
+            finished: false,
         },
     )
 }
@@ -117,6 +118,8 @@ pub(super) struct UpgradedSendStreamTask {
     // In an `Arc`, so the borrow held by `rx_fut` holds when the task moves.
     rx: Arc<kanal::AsyncReceiver<Box<[u8]>>>,
     error_tx: Option<oneshot::Sender<std::io::Error>>,
+    /// The finish is under way: once it completes, the task is done.
+    finished: bool,
 }
 
 impl UpgradedSendStreamTask {
@@ -145,6 +148,7 @@ impl UpgradedSendStreamTask {
         loop {
             if let Some(mut fut) = this.send_fut.take() {
                 match fut.as_mut().poll(cx) {
+                    Poll::Ready(Ok(())) if this.finished => return Poll::Ready(Ok(())),
                     Poll::Ready(Ok(())) => {}
                     Poll::Ready(Err(e)) => {
                         return Poll::Ready(Err(h3_stream_error_to_io(e)));
@@ -185,6 +189,7 @@ impl UpgradedSendStreamTask {
                 }
                 Poll::Ready(Err(_)) => {
                     this.rx_fut = None;
+                    this.finished = true;
                     this.send_fut = Some(Box::pin(Self::finish(Arc::clone(&this.inner))));
                 }
                 Poll::Pending => {

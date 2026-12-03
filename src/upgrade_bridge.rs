@@ -5,6 +5,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use tokio::io::AsyncWrite;
@@ -12,9 +13,11 @@ use tokio::io::AsyncWrite;
 /// Writer side of the bridge between an upgraded stream and the task
 /// that drives the protocol stream.
 pub(crate) struct UpgradedSendStreamBridge {
-    tx: kanal::AsyncSender<Box<[u8]>>,
+    // Borrows `tx`, so it is declared (and dropped) first.
     #[allow(clippy::type_complexity)]
     tx_fut: Option<Pin<Box<kanal::SendFuture<'static, Box<[u8]>>>>>,
+    // In an `Arc`, so the borrow holds when the bridge moves.
+    tx: Arc<kanal::AsyncSender<Box<[u8]>>>,
     error_rx: oneshot::AsyncReceiver<std::io::Error>,
 }
 
@@ -31,8 +34,8 @@ impl UpgradedSendStreamBridge {
         let (error_tx, error_rx) = oneshot::async_channel();
         (
             Self {
-                tx,
                 tx_fut: None,
+                tx: Arc::new(tx),
                 error_rx,
             },
             rx,
@@ -68,7 +71,8 @@ impl AsyncWrite for UpgradedSendStreamBridge {
             // would just filter them away).
             let boxed_buf = Box::new([]);
             let send_fut = this.tx.send(boxed_buf);
-            // SAFETY: tx_fut lives as long as tx, which is owned by self.
+            // SAFETY: the future borrows the sender inside the `Arc`, which keeps its
+            // address when the bridge moves and is dropped after `tx_fut`.
             let send_fut = unsafe {
                 std::mem::transmute::<
                     kanal::SendFuture<'_, Box<[u8]>>,
@@ -118,5 +122,33 @@ impl AsyncWrite for UpgradedSendStreamBridge {
             Poll::Ready(Err(_task_dropped)) => Poll::Ready(Ok(())),
             Poll::Pending => Poll::Pending,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pending_write_survives_moving_the_bridge() {
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        let (bridge, rx, _error_tx) = UpgradedSendStreamBridge::channel();
+        let mut bridge = Box::new(bridge);
+        // The channel holds one message: the first write fits, the second waits.
+        assert!(Pin::new(&mut *bridge)
+            .poll_write(&mut cx, b"one")
+            .is_ready());
+        assert!(Pin::new(&mut *bridge)
+            .poll_write(&mut cx, b"two")
+            .is_pending());
+
+        let moved = *bridge;
+        let mut bridge = Box::new(moved);
+        let rx = rx.to_sync();
+        assert_eq!(&*rx.recv().unwrap(), b"one");
+        assert!(rx.recv().unwrap().is_empty());
+        assert!(Pin::new(&mut *bridge)
+            .poll_write(&mut cx, b"two")
+            .is_ready());
     }
 }

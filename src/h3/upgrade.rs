@@ -35,7 +35,7 @@ pub(super) fn pair(inner: Arc<Mutex<RequestStream>>) -> (H3Upgraded, UpgradedSen
             inner,
             send_fut: None,
             rx_fut: None,
-            rx,
+            rx: Arc::new(rx),
             error_tx: Some(error_tx),
         },
     )
@@ -118,7 +118,8 @@ pub(super) struct UpgradedSendStreamTask {
     send_fut: Option<Pin<Box<dyn Future<Output = Result<(), StreamError>>>>>,
     #[allow(clippy::type_complexity)]
     rx_fut: Option<Pin<Box<kanal::ReceiveFuture<'static, Box<[u8]>>>>>,
-    rx: kanal::AsyncReceiver<Box<[u8]>>,
+    // In an `Arc`, so the borrow held by `rx_fut` holds when the task moves.
+    rx: Arc<kanal::AsyncReceiver<Box<[u8]>>>,
     error_tx: Option<oneshot::Sender<std::io::Error>>,
 }
 
@@ -163,9 +164,8 @@ impl UpgradedSendStreamTask {
                 fut
             } else {
                 let fut = this.rx.recv();
-                // SAFETY: rx_fut lives as long as rx, which is owned by self.
-                // The stream is not moved out of rx, so it is safe to extend its
-                // lifetime to 'static.
+                // SAFETY: the future borrows the receiver inside the `Arc`, which
+                // keeps its address when `self` moves and is dropped after `rx_fut`.
                 let fut = unsafe {
                     std::mem::transmute::<
                         kanal::ReceiveFuture<'_, Box<[u8]>>,

@@ -17,16 +17,15 @@ Several bugs in `zincio-http`'s changelog were found by running a real-world HTT
 
 ## Design notes
 
-**The matrix is authoritative.** Each scenario declares the status, body
-length, and body digest it expects. A client driver only reports what it
-observed; the test matrix decides whether that is correct. Otherwise every new
+**The matrix is authoritative.** Each scenario declares the expected status, body
+length, and body digest. A client driver only reports what it
+observed, so the test matrix decides whether that is correct. Otherwise every new
 client would re-encode the same expectations and drift.
 
 **Bodies are a repeating `ABCD` pattern.** A repeating 4-byte sequence rather
 than a single byte means a SHA-256 over the body detects truncation,
 duplication, and reordering, while remaining cheap to generate for a 64 MiB
-response. The digest is computed by the harness from the same pattern bytes,
-so it is never duplicated in a client script.
+response.
 
 **The two header scenarios share one limit.** `many_headers` must be accepted
 and `big_header_rejected` must be refused by the same
@@ -35,12 +34,10 @@ limit fails a test instead of quietly changing what either scenario means.
 
 **HTTP/2 is served as h2c, not TLS.** QUIC mandates TLS so HTTP/3 needs a
 certificate, but serving HTTP/2 in cleartext keeps container drivers down to a
-couple of flags with no trust-anchor configuration.
+couple of flags with no need to configure TLS certificates.
 
 **Capability negotiation, not hard-coded skips.** Scenarios declare the
-[`Capability`](src/scenario.rs) they need; drivers declare what they implement.
-The matrix is the intersection, so an unimplemented capability becomes a
-reported skip rather than a spurious failure.
+[`Capability`](src/scenario.rs) they need, while drivers declare what they implement.
 
 ## Coverage
 
@@ -60,9 +57,7 @@ Registered clients, and what each can actually observe:
 | `neqo` (Firefox QUIC) | HTTP/3 | 43 scenario runs, full H3 matrix except trailers |
 | `Node` (stdlib http2) | HTTP/2 | 41 scenario runs, incl. 32-way concurrency |
 
-Not covered (see [LIMITATIONS.md](./LIMITATIONS.md),
-which also lists empty matrix cells, thin single-runner cells, and deliberate
-scope exclusions):
+Not covered here:
 
 - **Concurrent streams over HTTP/1.1.** Pipelining aside, HTTP/1.1 has no
   multiplexing, so the concurrency scenario only runs over HTTP/2 and HTTP/3.
@@ -101,7 +96,7 @@ curl -sk --http3-only https://localhost:18443/large
 
 ## Why no web browsers
 
-Every major web browser ships a custom HTTP stack that cannot be used in a script client:
+Every major web browser ships a custom HTTP stack that cannot be used in a scripted client:
 
 | Browser | HTTP/2 | HTTP/3 / QUIC | TLS |
 | --- | --- | --- | --- |
@@ -109,7 +104,7 @@ Every major web browser ships a custom HTTP stack that cannot be used in a scrip
 | Firefox | Custom (`nsHttp`, Necko) | neqo (Rust, though this alone is tested in HTTP/3 setup) | NSS |
 | Safari | Custom (CFNetwork) | Custom (Network.framework) | SecureTransport |
 
-Concretely, a browser cannot do what this matrix needs:
+Additionally, a browser cannot do what this matrix needs:
 
 - **No raw frame control.** A driver must send a specific oversized header
   block, reset a stream mid-response, or observe a 103 separately from the
@@ -125,34 +120,10 @@ Concretely, a browser cannot do what this matrix needs:
   a reproducible network namespace. Browsers in the other hand inherit the host's.
 
 What might cover the browser-shaped traffic instead:
-- curl (the same nghttp2 that ships in many embeddings)
-- OkHttp (the Android stack, which is a browser engine's sibling on that platform)
-- the `h2spec` strict suite, which encodes the RFC requirements browsers depend on.
- 
-If browser coverage is ever needed, the possible route is headless Chrome driven over CDP, but this would
-belong in another setup, because assertions would be
-about page loads rather than the observation lines defined here.
+- curl (the same nghttp2 that ships in lots of software)
+- OkHttp (used on Android)
+- the `h2spec` strict suite, which checks for the RFC requirements browsers depend on.
 
 ## CI
 
-`.github/workflows/interop.yml` runs the whole matrix on every pull request.
-Client images are built in a separate step so a broken Dockerfile fails with a
-clear message rather than as a matrix full of container-start failures, and so
-docker's layer cache is warm before the tests start.
-
-`ZINCIO_INTEROP_REQUIRE=1` is set in CI: without it the suite skips itself when
-Docker is unreachable, which is convenient for contributors but must not hide a
-broken runner.
-
-`ZINCIO_INTEROP_CLIENTS=curl cargo test` restricts the run to named clients, which
-is how the cheap lane stays separate from the expensive image builds.
-
-## Gotcha worth knowing
-
-The `h2` crate's `RecvStream` never replenishes its flow-control window on
-its own. Its documentation is explicit that the caller must call
-`flow_control().release_capacity(n)` after consuming data. A driver that
-omits this stalls at exactly the advertised window (65535 bytes with the
-default settings) and looks like a server-side flow-control bug, which is
-very nearly what it looked like before `tests/h2_smoke.rs` existed. See
-`read_response` in that file for the correct pattern.
+The test matrix is run on every commit and pull request using a `.github/workflows/interop.yml` workflow on GitHub Actions.

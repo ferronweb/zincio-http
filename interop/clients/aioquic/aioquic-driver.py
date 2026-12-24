@@ -9,12 +9,6 @@ Usage:
 Prints one observation line per request on stdout:
     status=<u16> len=<n> sha=<hex|-> trailers=<0|1> hints=<0|1> err=<text>
 
-The harness (interop/src/client.rs) decides whether an observation is
-acceptable; this script only reports what it saw. Scenario *inputs* -- which
-headers to send, how many concurrent streams -- are constructed here, because
-only the driver knows its own API. The *thresholds* those inputs are judged
-against live in Rust.
-
 Unlike curl this client can observe response trailers and 1xx informational
 responses, which is why it carries the trailers and early-hints scenarios.
 """
@@ -34,13 +28,12 @@ from aioquic.h3.events import DataReceived, H3Event, HeadersReceived
 from aioquic.quic.configuration import QuicConfiguration
 
 # H3_REQUEST_CANCELLED (RFC 9114 section 8.1.2): the client is no longer
-# interested in this stream. Named constant kept local so the driver does not
-# depend on an enum member that may move between aioquic releases.
+# interested in this stream. Named constant defined here so the driver
+# does not depend on an unstable enum variant.
 H3_REQUEST_CANCELLED = 0x10C
 
-# Not a protocol constant: how long one request may take before the driver
-# gives up and reports a transport error. The harness has its own (longer)
-# timeout around the whole exec.
+# Not a protocol constant: how long one scenario may take overall.
+# The runner has its own, longer timeout.
 REQUEST_TIMEOUT_S = 60.0
 
 # How often the abort path polls for newly arrived data while deciding whether
@@ -49,12 +42,12 @@ ABORT_POLL_S = 0.01
 
 
 def pattern(n: int) -> bytes:
-    """The shared ABCD body pattern, matching the server and the harness."""
+    """The shared ABCD body pattern."""
     return (b"ABCD" * ((n + 3) // 4))[:n]
 
 
 def emit(status, length, digest, trailers, hints, err=""):
-    """Prints one observation line. Mirrors Observation::to_line."""
+    """Prints one observation line."""
     sha = digest if digest else "-"
     print(
         f"status={status} len={length} sha={sha} "
@@ -343,8 +336,6 @@ def main(argv):
             return 1
         return 0
     if not argv:
-        # Idle mode: the container's main process. Announce readiness for the
-        # harness, then sleep; scenarios arrive via exec.
         print("interop-driver ready", flush=True)
         while True:
             time.sleep(3600)

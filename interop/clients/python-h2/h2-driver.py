@@ -11,7 +11,7 @@ Prints one observation line per request on stdout:
 
 hyper-h2 gives raw frame-level control over a single h2c connection, so this
 is the only containerised client that can observe 103 Early Hints and
-trailers over HTTP/2 (closing the container-coverage gap curl leaves there).
+trailers over HTTP/2.
 """
 
 import hashlib
@@ -170,7 +170,7 @@ def do_request(sock, conn, parsed, method, path, upload, extra, trailers, deadli
 
     offset = 0
     if upload:
-        # Drain mode, not pump mode: the server cannot respond until it has
+        # Drain instead of pumping, because the server cannot respond until it has
         # the full body, so waiting for stream end here would stall sending
         # long enough for the server's idle timeout to fire. Instead, briefly
         # collect WINDOW_UPDATEs and keep sending.
@@ -329,8 +329,6 @@ def run_scenario(base_url, scenario, params):
     # Generic single request.
     sock, conn, parsed = open_connection(base_url)
     try:
-        # The parsed URL carries no query; the scenario path (possibly with a
-        # long query) is applied by overriding :path below.
         trailers = [("x-interop-req", "1")] if scenario == "trailers" else []
         exchange = do_request(
             sock, conn, parsed, method, path, upload, build_extra(scenario),

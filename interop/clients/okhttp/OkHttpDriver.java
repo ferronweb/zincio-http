@@ -125,8 +125,6 @@ public final class OkHttpDriver {
             return;
         }
         if (args.length == 0) {
-            // Idle mode: the container's main process. Announce readiness for
-            // the harness, then sleep; scenarios arrive via exec.
             System.out.println("interop-driver ready");
             // ignore checked exception on sleep: park instead
             Object lock = new Object();

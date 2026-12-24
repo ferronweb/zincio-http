@@ -1,10 +1,4 @@
 # OkHttp driver image: the JVM/Android HTTP stack.
-#
-# OkHttp only negotiates HTTP/2 over TLS by default, so the driver selects
-# Protocol.H2_PRIOR_KNOWLEDGE for cleartext URLs (see OkHttpDriver.java).
-# Versions are pinned (OkHttp, Okio, Kotlin stdlib) so an upstream release
-# cannot turn into an unexplained failure here. Jars are fetched from Maven
-# Central at build time rather than committed to git.
 
 FROM eclipse-temurin:25-jdk AS build
 RUN apt-get update && apt-get install -y curl && rm -rf /var/lib/apt/lists/*

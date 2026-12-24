@@ -2,8 +2,7 @@
 #
 # Go's HPACK encoder (x/net/http2/hpack) is the third independent encoder in
 # the matrix, after nghttp2-via-curl and the in-repo codec, and its flow
-# control strategy differs from both. The version pins are deliberate: a moving
-# toolchain or x/net would turn an upstream change into an unexplained failure.
+# control strategy differs from both.
 
 FROM golang:1.27-alpine AS build
 WORKDIR /src

@@ -8,7 +8,7 @@
 //
 // Go is the third HPACK implementation in the matrix (after nghttp2-via-curl
 // and the in-repo codec): x/net/http2 encodes headers differently enough that
-// encoder-behavior bugs surface here first. It also drives real concurrent
+// encoder-behavior bugs surface here first. It also drives concurrent
 // streams with goroutines, so it shares the concurrency scenario with aioquic
 // rather than leaving HTTP/2 concurrency to a single client.
 //
@@ -38,8 +38,7 @@ import (
 	"golang.org/x/net/http2"
 )
 
-// pattern returns n bytes of the shared ABCD body pattern, matching the
-// server and the harness.
+// pattern returns n bytes of the shared ABCD body pattern.
 func pattern(n int) []byte {
 	const p = "ABCD"
 	out := make([]byte, n)
@@ -49,8 +48,7 @@ func pattern(n int) []byte {
 	return out
 }
 
-// Serializes observation lines: concurrent streams must never interleave
-// mid-line, or the harness parses garbage.
+// A mutex to prevent observation line print race conditions
 var emitMu sync.Mutex
 
 func emit(status int, length int, digest string, trailers bool, hints bool, err string) {
@@ -141,8 +139,6 @@ func main() {
 		return
 	}
 	if len(os.Args) == 1 {
-		// Idle mode: the container's main process. Announce readiness for the
-		// harness, then sleep; scenarios arrive via exec.
 		fmt.Println("interop-driver ready")
 		for {
 			time.Sleep(time.Hour)

@@ -6,7 +6,7 @@
 # Build target `http3` speaks all three via a from-source curl against ngtcp2.
 # Slow, so CI builds and caches it separately.
 
-ARG CURL_IMAGE=curlimages/curl:8.23.0
+ARG CURL_IMAGE=curlimages/curl:8.24.0
 
 # `curlimages/curl` runs as a non-root user, so `apk add` cannot run in this stage.
 # Everything the driver needs (curl, sha256sum, awk, printf) is already present,

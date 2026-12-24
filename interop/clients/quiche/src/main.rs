@@ -1,59 +1,54 @@
-// Interop driver built on Cloudflare quiche (QUIC + HTTP/3).
-//
-// Usage:
-//   interop-driver BASE_URL PROTOCOL SCENARIO [key=value ...]
-//   interop-driver --selftest
-//   interop-driver                      # idle mode: announce readiness, sleep
-//
-// Prints one observation line per request on stdout:
-//   status=<u16> len=<n> sha=<hex|-> trailers=<0|1> hints=<0|1> err=<text>
-//
-// quiche is Cloudflare's QUIC + HTTP/3 implementation, fronting a large share
-// of the web through cloudflared and Cloudflare's edge. Its QPACK encoder and
-// loss recovery differ meaningfully from quic-go, aioquic, and quinn, so it is
-// a genuinely independent opinion on the server's HTTP/3 behaviour. It speaks
-// only HTTP/3.
-//
-// The harness (interop/src/client.rs) decides whether an observation is
-// acceptable; this driver only reports what it saw.
+//! Interop driver built on Cloudflare quiche (QUIC + HTTP/3).
+//!
+//! Usage:
+//!  interop-driver BASE_URL PROTOCOL SCENARIO [key=value ...]
+//!   interop-driver --selftest
+//!   interop-driver                      # idle mode: announce readiness, sleep
+//!
+//! Prints one observation line per request on stdout:
+//!   status=<u16> len=<n> sha=<hex|-> trailers=<0|1> hints=<0|1> err=<text>
+//!
+//! quiche is Cloudflare's QUIC + HTTP/3 implementation, used by many
+//! websites (through Cloudflare). Its QPACK encoder and loss recovery differ
+//! meaningfully from quic-go, aioquic, and quinn. It speaks only HTTP/3.
 
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::Read as _;
 use std::net::{SocketAddr, ToSocketAddrs as _, UdpSocket};
 use std::time::{Duration, Instant};
 
 use quiche::h3::NameValue as _;
 use sha2::{Digest as _, Sha256};
 
-// H3_REQUEST_CANCELLED (RFC 9114 section 8.1.2): the client is no longer
-// interested in this stream.
+/// H3_REQUEST_CANCELLED (RFC 9114 section 8.1.2): the client is no longer
+/// interested in this stream.
 const H3_REQUEST_CANCELLED: u64 = 0x10c;
 
-// Largest UDP payload we send. Matches the quiche examples.
+/// Largest UDP payload we send (same as quiche examples)
 const MAX_DATAGRAM_SIZE: usize = 1350;
 
-// How long one scenario may take overall. The harness has its own (longer)
-// timeout around the whole exec.
+/// How long one scenario may take overall. The runner has its own,
+/// longer timeout.
 const SCENARIO_DEADLINE: Duration = Duration::from_secs(100);
 
-// How long the QUIC handshake may take.
+/// How long the QUIC handshake may take.
 const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(15);
 
-// Chunk size for request bodies. Small enough that a 1 MiB upload never needs
-// a 1 MiB contiguous send buffer reservation.
+/// Chunk size for request bodies. Small enough that a 1 MiB upload never needs
+/// to reverse a 1 MiB buffer (just smaller buffers).
 const SEND_CHUNK: usize = 16 * 1024;
 
-// Abort threshold for the abort_midstream scenario, matching the other H3
-// drivers.
+/// Abort threshold for the abort_midstream scenario, similar to the other
+/// drivers.
 const ABORT_AFTER: usize = 64 * 1024;
 
-// Upload size for the sacrificial exchange that grows the congestion window
-// before the oversized header block is sent (see run_generic). Large enough
-// that slow-start leaves the window above the 32 KiB block afterwards.
+/// Uploaded body size for oversized header block scenario that would grow
+/// the congestion window.
+///
+/// Large enough that slow-start leaves the window above the 32 KiB block
+/// afterwards.
 const PRIME_UPLOAD_LEN: usize = 128 * 1024;
 
-/// The shared ABCD body pattern, matching the server and the harness.
+/// Return the n-sized ABCD body pattern.
 fn pattern(n: usize) -> Vec<u8> {
     const P: &[u8; 4] = b"ABCD";
     (0..n).map(|i| P[i % 4]).collect()
@@ -69,7 +64,7 @@ fn sha256_hex(data: &[u8]) -> String {
         .collect()
 }
 
-/// Prints one observation line. Mirrors Observation::to_line.
+/// Prints one observation line.
 fn emit(status: u16, length: usize, digest: &str, trailers: bool, hints: bool, err: &str) {
     let sha = if digest.is_empty() { "-" } else { digest };
     println!(
@@ -82,8 +77,8 @@ fn emit_failure(err: &str) {
     emit(0, 0, "", false, false, err);
 }
 
-/// Splits a harness base URL (`https://host:port`) into host and socket
-/// address. The harness always passes a literal host that resolves.
+/// Splits a base URL (`https://host:port`) into host and socket
+/// address.
 fn split_base(base_url: &str) -> Result<(String, SocketAddr), String> {
     let without_scheme = base_url
         .split_once("://")
@@ -104,17 +99,15 @@ fn split_base(base_url: &str) -> Result<(String, SocketAddr), String> {
 }
 
 /// Fills a source connection ID from the OS RNG. Uniqueness across scenarios
-/// is all that is needed; a short read falls back to time-derived bytes.
+/// is all that is needed, so a short read falls back to time-derived bytes.
 fn fresh_scid() -> [u8; quiche::MAX_CONN_ID_LEN] {
     let mut scid = [0u8; quiche::MAX_CONN_ID_LEN];
-    if let Ok(mut f) = File::open("/dev/urandom") {
-        let _ = f.read_exact(&mut scid);
-    }
+    let _ = getrandom::fill(&mut scid);
     if scid == [0u8; quiche::MAX_CONN_ID_LEN] {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
-            .unwrap_or(0x9e3779b9);
+            .unwrap_or(0x9e3779b9); // 0x9e3779b9? Hmm...
         for (i, byte) in scid.iter_mut().enumerate() {
             *byte = ((nanos >> ((i % 16) * 4)) & 0xff) as u8;
         }
@@ -125,8 +118,7 @@ fn fresh_scid() -> [u8; quiche::MAX_CONN_ID_LEN] {
 fn quic_config() -> Result<quiche::Config, String> {
     let mut config =
         quiche::Config::new(quiche::PROTOCOL_VERSION).map_err(|err| format!("config:{err:?}"))?;
-    // *CAUTION*: test-only. The scenario server generates a fresh self-signed
-    // certificate per run, so there is nothing stable to pin.
+    // This is test code anyway, not production software...
     config.verify_peer(false);
     config
         .set_application_protos(quiche::h3::APPLICATION_PROTOCOL)
@@ -158,26 +150,22 @@ impl Endpoint {
         loop {
             match self.conn.send(&mut out) {
                 Ok((written, info)) => {
-                    // A WouldBlock on a blocking socket with no timeout set
-                    // cannot happen; any other error is fatal to the exchange.
                     self.socket
                         .send_to(&out[..written], info.to)
                         .map_err(|err| format!("send:{err}"))?;
                 }
                 Err(quiche::Error::Done) => return Ok(()),
-                Err(err) => return Err(format!("quic_send:{err:?}")),
+                Err(err) => {
+                    // A WouldBlock on a blocking socket with no timeout set
+                    // cannot happen anyway...
+                    return Err(format!("quic_send:{err:?}"));
+                }
             }
         }
     }
 
-    /// One event-loop iteration: flush sends, drain H3 events into `resps`,
-    /// flush again, then wait for the next packet (or timeout).
-    ///
-    /// Note this deliberately performs a full cycle even when `resps` is
-    /// empty or already complete: the `send_request` retry loop calls it
-    /// before any stream is tracked, and returning early there would spin
-    /// without ever reading the ACKs that unblock the send. Termination on
-    /// completed streams is the caller's job (see [`Self::drive`]).
+    /// Perform one event-loop iteration, which flushes sends, drains H3 events
+    /// into `resps`, flushes again, and then waits for the next packet (or timeout).
     fn iterate(&mut self, resps: &mut HashMap<u64, Resp>, deadline: Instant) -> Result<(), String> {
         self.flush()?;
         self.drain_h3(resps)?;
@@ -187,10 +175,10 @@ impl Endpoint {
         if now >= deadline {
             return Err("scenario_timeout".to_owned());
         }
-        // Cap the wait well below any QUIC timer: `send` may report `Done`
-        // while packets are pacing-gated rather than absent, and parking in
-        // `recv` until the next QUIC timeout (up to the 30 s idle timeout)
-        // would stall an exchange that only needs another `flush`.
+        // Wait shorter than any QUIC timer: `send` might report `Done`
+        // while packets are slowly sent, and waiting in `recv` until
+        // the next QUIC timeout (up to the 30 s idle timeout) would
+        // stall everything...
         let wait = self
             .conn
             .timeout()
@@ -206,8 +194,7 @@ impl Endpoint {
                     to: self.local,
                     from,
                 };
-                // A stray or coalescing-unfriendly packet is not fatal to the
-                // exchange; the loss machinery will recover.
+                // The loss recovery impl will recover from a lost packet anyway...
                 let _ = self.conn.recv(&mut buf[..len], info);
                 Ok(())
             }
@@ -250,9 +237,7 @@ impl Endpoint {
                     }
                 }
                 Ok((id, quiche::h3::Event::Data)) => {
-                    // Drain the body so flow control never stalls, even for a
-                    // stream nobody is tracking (e.g. the abandoned half of
-                    // abort_midstream).
+                    // Drain the body so flow control never stalls...
                     loop {
                         let h3 = self.h3.as_mut().expect("checked above");
                         match h3.recv_body(&mut self.conn, id, &mut buf) {
@@ -307,10 +292,9 @@ impl Endpoint {
         }
     }
 
-    /// Closes the connection politely. Best-effort: the observation is already
-    /// collected by the time this runs.
+    /// Closes the connection gracefully (best-effort function).
     fn close_gracefully(&mut self) {
-        let _ = self.conn.close(true, 0x100, b"kthxbye");
+        let _ = self.conn.close(true, 0x100, b"kthxbye"); // :D ?
         let _ = self.flush();
     }
 }
@@ -459,9 +443,7 @@ fn send_request(
     }
     let has_body = !body.is_empty() || req_trailers.is_some();
 
-    // The initial HEADERS may be stream-blocked; pumping the connection
-    // between attempts is what unblocks it (ACKs grow the congestion
-    // window). A closed connection never unblocks, so fail fast there.
+    // The initial HEADERS may be stream-blocked...
     let id = loop {
         let h3 = endpoint.h3.as_mut().ok_or("no_h3")?;
         match h3.send_request(&mut endpoint.conn, &headers, !has_body) {
@@ -557,8 +539,7 @@ fn build_path(scenario: &str, path: &str) -> String {
 }
 
 fn authority_of(base_url: &str) -> String {
-    // The `:authority` pseudo-header carries host and port, matching what the
-    // other H3 drivers send.
+    // The `:authority` pseudo-header carries host and port.
     base_url
         .split_once("://")
         .map(|(_, rest)| rest)
@@ -579,10 +560,6 @@ fn run_generic(
     let authority = authority_of(base_url);
 
     if scenario == "big_header_rejected" {
-        // quiche sends HEADERS atomically, and a fresh connection's
-        // congestion window (~13 KiB) cannot fit a 32 KiB header block while
-        // nothing is in flight to grow it: `send_request` reports
-        // StreamBlocked forever.
         let prime = pattern(PRIME_UPLOAD_LEN);
         let mut prime_resps = HashMap::new();
         let prime_id = send_request(
@@ -630,9 +607,8 @@ fn run_generic(
             Ok(())
         }
         Err(err) => {
-            // A transport failure is itself the observation: for
-            // big_header_rejected it is a conforming refusal, for everything
-            // else the harness reports it as a failure.
+            // Report the transport failure as the observation, as big header rejection
+            // refusal would be expected by the test runner.
             emit_failure(&err.replace(' ', "_"));
             Ok(())
         }
@@ -659,8 +635,6 @@ fn run_concurrency(base_url: &str, path: &str, count: usize) -> Result<(), Strin
         )?;
         ids.push(id);
     }
-    // Every stream must produce a line, even on failure: a missing line is a
-    // driver bug, while an error line lets the harness attribute the failure.
     match endpoint.drive(&mut resps, deadline) {
         Ok(()) => {
             endpoint.close_gracefully();
@@ -697,8 +671,8 @@ fn run_abort(base_url: &str, path: &str) -> Result<(), String> {
         None,
     )?;
 
-    // Read a bounded prefix, then cancel the stream: the client is no longer
-    // interested in this response.
+    // Read a bounded prefix, then cancel the stream (the client is no longer
+    // interested in this response)
     loop {
         if endpoint.conn.is_closed() {
             return Err("connection_closed".to_owned());
@@ -816,8 +790,6 @@ fn main() {
         return;
     }
     if argv.is_empty() {
-        // Idle mode: the container's main process. Announce readiness for the
-        // harness, then sleep; scenarios arrive via exec.
         println!("interop-driver ready");
         loop {
             std::thread::sleep(Duration::from_secs(3600));

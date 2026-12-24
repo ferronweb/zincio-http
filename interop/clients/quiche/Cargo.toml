@@ -7,6 +7,7 @@ edition = "2021"
 [dependencies]
 quiche = "=0.30.2"
 sha2 = "=0.11.3"
+getrandom = "=0.4.3" # Cannot use 0.4.4 due to libc conflicts
 
 [[bin]]
 name = "interop-driver"

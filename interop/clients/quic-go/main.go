@@ -33,8 +33,7 @@ import (
 	"github.com/quic-go/quic-go/http3"
 )
 
-// pattern returns n bytes of the shared ABCD body pattern, matching the
-// server and the harness.
+// Returns n bytes of the shared "ABCD" body pattern.
 func pattern(n int) []byte {
 	const p = "ABCD"
 	out := make([]byte, n)
@@ -44,8 +43,7 @@ func pattern(n int) []byte {
 	return out
 }
 
-// Serializes observation lines: concurrent streams must never interleave
-// mid-line, or the harness parses garbage.
+// A mutex to prevent observation line print race conditions
 var emitMu sync.Mutex
 
 func emit(status int, length int, digest string, trailers bool, hints bool, err string) {
@@ -65,9 +63,7 @@ func emit(status int, length int, digest string, trailers bool, hints bool, err 
 	fmt.Printf("status=%d len=%d sha=%s trailers=%d hints=%d err=%s\n", status, length, sha, t, h, err)
 }
 
-// newClient returns an HTTP/3 client that skips certificate verification.
-// The server generates a fresh self-signed certificate per run, so there is
-// nothing stable to pin; test-only, never production.
+// Returns an HTTP/3 client that skips certificate verification (for testing).
 func newClient() *http.Client {
 	transport := &http3.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
@@ -75,9 +71,7 @@ func newClient() *http.Client {
 	return &http.Client{Transport: transport, Timeout: 120 * time.Second}
 }
 
-// doOnce performs one request and prints its observation. Response trailers
-// are read from resp.Trailer after the body is consumed, which is how the
-// standard library surfaces them regardless of version.
+// Performs one request and prints its observation.
 func doOnce(client *http.Client, method, url string, upload []byte, extra [][2]string) {
 	req, err := http.NewRequest(method, url, nil)
 	if err != nil {
@@ -129,8 +123,6 @@ func main() {
 		return
 	}
 	if len(os.Args) == 1 {
-		// Idle mode: the container's main process. Announce readiness for the
-		// harness, then sleep; scenarios arrive via exec.
 		fmt.Println("interop-driver ready")
 		for {
 			time.Sleep(time.Hour)
@@ -167,7 +159,7 @@ func main() {
 	var extra [][2]string
 	switch scenario {
 	case "many_headers":
-		for i := 0; i < 200; i++ {
+		for i := range 200 {
 			extra = append(extra, [2]string{fmt.Sprintf("x-interop-%04d", i), "v"})
 		}
 	case "big_header_rejected":
@@ -188,20 +180,16 @@ func main() {
 		}
 		var wg sync.WaitGroup
 		for i := 0; i < count; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				doOnce(client, "GET", base+path, nil, nil)
-			}()
+			})
 		}
 		wg.Wait()
 		return
 	}
 
 	if scenario == "abort_midstream" || scenario == "idle_reuse" {
-		// quic-go manages connection reuse internally; a fresh client per
-		// scenario exercises handshake-plus-request, and the abort/idle
-		// variants below cover mid-stream cancellation and reuse.
+		// quic-go manages connection reuse internally...
 	}
 
 	if scenario == "abort_midstream" {

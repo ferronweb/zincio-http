@@ -21,7 +21,7 @@ zincio-http = { path = "..", features = ["h1", "h2", "h3", "h3-quinn"] }
 [dev-dependencies]
 h2 = "0.4"
 h3 = "0.0.9"
-h3-quinn = "0.0.10"
+h3-quinn = "0.0.12"
 hyper = { version = "1", features = ["client", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 

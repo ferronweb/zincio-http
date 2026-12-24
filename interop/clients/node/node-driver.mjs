@@ -201,8 +201,6 @@ async function main(argv) {
   }
   if (argv.length === 0) {
     console.log('interop-driver ready');
-    // Idle mode: the container's main process. A bare never-resolving promise
-    // does not keep Node alive (no active handles), so park on a real timer.
     setInterval(() => {}, 3600_000);
     await new Promise(() => {});
   }

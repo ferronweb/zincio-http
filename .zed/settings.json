@@ -9,7 +9,7 @@
         ],
         "check": {
           "command": "clippy",
-          "extraArgs": ["-F", "h3"]
+          "extraArgs": ["-F", "zincio-http/h3"]
         },
       },
     },

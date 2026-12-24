@@ -79,15 +79,12 @@ pub async fn handle(mut request: Request<Incoming>) -> Result<Response<ResponseB
             // Drain the upload so the request is fully consumed, then answer
             // with a trailer of our own.
             let (body, _) = collect(request).await;
+            debug_assert_eq!(body.len(), SMALL_LEN, "scenario uploads SMALL_LEN bytes");
             Ok(streamed(
                 StatusCode::OK,
                 SMALL_LEN,
                 Some((ECHO_TRAILER, "echoed".to_owned())),
             ))
-            .map(|response| {
-                debug_assert_eq!(body.len(), SMALL_LEN, "scenario uploads SMALL_LEN bytes");
-                response
-            })
         }
         _ => Ok(full(
             StatusCode::NOT_FOUND,

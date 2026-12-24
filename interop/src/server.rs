@@ -231,7 +231,7 @@ fn spawn_h3(
                 let _ = addr_tx.send(Err(io::Error::other("tokio runtime build failed")));
                 return;
             };
-            let _ = runtime.block_on(async move {
+            runtime.block_on(async move {
                 let endpoint = match quinn_endpoint(port) {
                     Ok(endpoint) => endpoint,
                     Err(err) => {
@@ -359,6 +359,7 @@ fn quinn_endpoint(port: u16) -> io::Result<quinn::Endpoint> {
     let cert =
         rcgen::generate_simple_self_signed(vec!["localhost".into()]).map_err(io::Error::other)?;
     let cert_der: quinn::rustls::pki_types::CertificateDer<'static> = cert.cert.into();
+    #[allow(deprecated)]
     let mut tls = quinn::rustls::ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(

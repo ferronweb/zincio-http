@@ -270,20 +270,13 @@ async fn aborting_one_stream_leaves_the_connection_usable() {
     // Read a little, then walk away mid-response.
     let mut read = 0usize;
     tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            match std::future::poll_fn(|cx| recv.poll_data(cx)).await {
-                Some(Ok(chunk)) => {
-                    read += chunk.len();
-                    recv.flow_control()
-                        .release_capacity(chunk.len())
-                        .expect("release_capacity");
-                    if read >= 16 * 1024 {
-                        break;
-                    }
-                }
-                // End of body or an error: either way we are done reading, and
-                // the point of this test is what happens to the connection.
-                Some(Err(_)) | None => break,
+        while let Some(Ok(chunk)) = std::future::poll_fn(|cx| recv.poll_data(cx)).await {
+            read += chunk.len();
+            recv.flow_control()
+                .release_capacity(chunk.len())
+                .expect("release_capacity");
+            if read >= 16 * 1024 {
+                break;
             }
         }
     })

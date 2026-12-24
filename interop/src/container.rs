@@ -81,7 +81,6 @@ impl ClientContainer {
         let entrypoint = self
             .spec
             .entrypoint
-            .clone()
             .ok_or_else(|| format!("{}: no driver entrypoint configured", self.spec.name))?;
 
         let mut cmd: Vec<String> = vec![entrypoint.program.to_owned()];

@@ -171,6 +171,7 @@ async fn hyper_matches_the_scenario_matrix() {
     for protocol in [Protocol::H1, Protocol::H2] {
         let addr = addr_for(protocol).await;
         // (scenario, method, path, upload_len, extra headers, expect)
+        #[allow(clippy::type_complexity)]
         let cases: Vec<(&str, &str, &str, usize, Vec<(String, String)>, Expect)> = vec![
             (
                 "small_get",

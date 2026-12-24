@@ -2,10 +2,6 @@
 #
 # h2spec conformance test script for the native HTTP/2 backend.
 #
-# Builds and starts `examples/h2spec_server.rs`, waits until it accepts
-# connections on 127.0.0.1:8080, runs h2spec with `--strict`, writes a JUnit
-# report, and propagates h2spec's exit code so CI can gate on it.
-#
 # Env overrides: H2SPEC_HOST, H2SPEC_PORT, H2SPEC_SPEC, H2SPEC_JUNIT,
 # H2SPEC_BIN (path to a prebuilt server binary).
 

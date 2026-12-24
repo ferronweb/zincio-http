@@ -187,8 +187,10 @@ impl StreamEntry {
 
 /// The request body type exposed as `Incoming::H2`.
 pub(crate) struct H2Body {
-    inner: kanal::AsyncReceiver<BodyMsg>,
+    // Borrows `inner`, so it is declared (and dropped) first.
     inner_fut: Option<Pin<Box<kanal::ReceiveFuture<'static, BodyMsg>>>>,
+    // In an `Arc`, so the borrow holds when the body moves.
+    inner: Arc<kanal::AsyncReceiver<BodyMsg>>,
     send_continue_body: Option<Arc<AtomicBool>>,
     ended: bool,
 }
@@ -200,8 +202,8 @@ impl H2Body {
         send_continue_body: Option<Arc<AtomicBool>>,
     ) -> Self {
         H2Body {
-            inner: rx,
             inner_fut: None,
+            inner: Arc::new(rx),
             send_continue_body,
             ended: false,
         }
@@ -254,7 +256,8 @@ impl Body for H2Body {
             }
 
             let fut = this.inner.recv();
-            // SAFETY: inner_fut lives as long as inner after storing in struct
+            // SAFETY: the future borrows the receiver inside the `Arc`, which keeps
+            // its address when the body moves and is dropped after `inner_fut`.
             let fut = unsafe {
                 std::mem::transmute::<
                     kanal::ReceiveFuture<'_, BodyMsg>,

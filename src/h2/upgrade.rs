@@ -1,6 +1,7 @@
 use std::{
     future::Future,
     pin::Pin,
+    sync::Arc,
     task::{Context, Poll},
 };
 
@@ -23,14 +24,14 @@ pub(super) fn pair(
     (
         H2Upgraded {
             send_stream,
-            inner: inner_rx,
+            inner: Arc::new(inner_rx),
             inner_fut: None,
             buf: Bytes::new(),
         },
         UpgradedSendStreamTask {
-            inner: inner_tx,
+            inner: Arc::new(inner_tx),
             inner_fut: None,
-            rx,
+            rx: Arc::new(rx),
             rx_fut: None,
             error_tx: Some(error_tx),
             reset_rx,
@@ -44,7 +45,8 @@ pub(super) fn pair(
 pub(super) struct H2Upgraded {
     send_stream: UpgradedSendStreamBridge,
     inner_fut: Option<kanal::ReceiveStream<'static, super::stream::BodyMsg>>,
-    inner: kanal::AsyncReceiver<super::stream::BodyMsg>,
+    // In an `Arc`, so the borrow held by `inner_fut` holds when the half moves.
+    inner: Arc<kanal::AsyncReceiver<super::stream::BodyMsg>>,
     buf: Bytes,
 }
 
@@ -63,9 +65,8 @@ impl tokio::io::AsyncRead for H2Upgraded {
                     fut
                 } else {
                     let stream = self.inner.stream();
-                    // SAFETY: inner_fut lives as long as inner, which is owned by self.
-                    // The stream is not moved out of inner, so it is safe to extend its
-                    // lifetime to 'static.
+                    // SAFETY: the stream borrows the receiver inside the `Arc`, which
+                    // keeps its address when `self` moves and is dropped after `inner_fut`.
                     let stream = unsafe {
                         std::mem::transmute::<
                             kanal::ReceiveStream<'_, super::stream::BodyMsg>,
@@ -139,10 +140,12 @@ impl AsyncWrite for H2Upgraded {
 /// Drives the send half of an upgraded stream.
 pub(super) struct UpgradedSendStreamTask {
     inner_fut: Option<Pin<Box<kanal::SendFuture<'static, super::stream::StreamMsg>>>>,
-    inner: kanal::AsyncSender<super::stream::StreamMsg>,
+    // In an `Arc`, so the borrow held by `inner_fut` holds when the task moves.
+    inner: Arc<kanal::AsyncSender<super::stream::StreamMsg>>,
     #[allow(clippy::type_complexity)]
     rx_fut: Option<Pin<Box<kanal::ReceiveFuture<'static, Box<[u8]>>>>>,
-    rx: kanal::AsyncReceiver<Box<[u8]>>,
+    // In an `Arc`, so the borrow held by `rx_fut` holds when the task moves.
+    rx: Arc<kanal::AsyncReceiver<Box<[u8]>>>,
     error_tx: Option<oneshot::Sender<std::io::Error>>,
     reset_rx: kanal::AsyncReceiver<u32>,
     wake_tx: kanal::AsyncSender<()>,
@@ -199,9 +202,8 @@ impl UpgradedSendStreamTask {
                 fut
             } else {
                 let fut = this.rx.recv();
-                // SAFETY: rx_fut lives as long as rx, which is owned by self.
-                // The stream is not moved out of rx, so it is safe to extend its
-                // lifetime to 'static.
+                // SAFETY: the future borrows the receiver inside the `Arc`, which
+                // keeps its address when `self` moves and is dropped after `rx_fut`.
                 let fut = unsafe {
                     std::mem::transmute::<
                         kanal::ReceiveFuture<'_, Box<[u8]>>,
@@ -223,7 +225,8 @@ impl UpgradedSendStreamTask {
                         end_stream: false,
                     };
                     let inner_fut = this.inner.send(msg);
-                    // SAFETY: inner_fut lives as long as inner after storing in struct
+                    // SAFETY: the future borrows the sender inside the `Arc`, which keeps
+                    // its address when `self` moves and is dropped after `inner_fut`.
                     let inner_fut = unsafe {
                         std::mem::transmute::<
                             kanal::SendFuture<'_, super::stream::StreamMsg>,
@@ -239,7 +242,8 @@ impl UpgradedSendStreamTask {
                         end_stream: true,
                     };
                     let inner_fut = this.inner.send(msg);
-                    // SAFETY: inner_fut lives as long as inner after storing in struct
+                    // SAFETY: the future borrows the sender inside the `Arc`, which keeps
+                    // its address when `self` moves and is dropped after `inner_fut`.
                     let inner_fut = unsafe {
                         std::mem::transmute::<
                             kanal::SendFuture<'_, super::stream::StreamMsg>,
@@ -275,5 +279,48 @@ impl Future for UpgradedSendStreamTask {
             }
             Poll::Pending => Poll::Pending,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::h2::stream::{BodyMsg, StreamMsg};
+    use tokio::io::AsyncRead;
+
+    #[test]
+    fn pending_waits_survive_moving_the_halves() {
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        let (body_tx, body_rx) = kanal::bounded_async(8);
+        let (msg_tx, msg_rx) = kanal::bounded_async(8);
+        let (_reset_tx, reset_rx) = kanal::bounded_async(1);
+        let (wake_tx, _wake_rx) = kanal::bounded_async(1);
+        let (upgraded, task) = pair(body_rx, msg_tx, reset_rx, wake_tx);
+        let (mut upgraded, mut task) = (Box::new(upgraded), Box::new(task));
+
+        let mut buf = [0u8; 8];
+        let mut read_buf = ReadBuf::new(&mut buf);
+        assert!(Pin::new(&mut *upgraded)
+            .poll_read(&mut cx, &mut read_buf)
+            .is_pending());
+        assert!(Pin::new(&mut *task).tick(&mut cx).is_pending());
+
+        let (moved_upgraded, moved_task) = (*upgraded, *task);
+        let (mut upgraded, mut task) = (Box::new(moved_upgraded), Box::new(moved_task));
+        body_tx
+            .try_send(BodyMsg::Data(Bytes::from_static(b"in")))
+            .unwrap();
+        assert!(Pin::new(&mut *upgraded)
+            .poll_read(&mut cx, &mut read_buf)
+            .is_ready());
+        assert_eq!(read_buf.filled(), b"in");
+        assert!(Pin::new(&mut *upgraded)
+            .poll_write(&mut cx, b"out")
+            .is_ready());
+        assert!(Pin::new(&mut *task).tick(&mut cx).is_pending());
+        assert!(matches!(
+            msg_rx.try_recv(),
+            Ok(Some(StreamMsg::Data { .. }))
+        ));
     }
 }

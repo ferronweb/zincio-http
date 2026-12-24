@@ -402,8 +402,8 @@ where
             let send_continue_body = is_100_continue.then(|| Arc::new(ContinueSignal::default()));
 
             let request_body = Http1Body {
-                inner: body_rx,
                 inner_fut: None,
+                inner: Arc::new(body_rx),
                 send_continue_body: send_continue_body.clone(),
             };
             let mut request = Request::new(Incoming::H1(request_body));
@@ -453,7 +453,7 @@ where
 
 #[allow(clippy::type_complexity)]
 pub(crate) struct Http1Body {
-    inner: AsyncReceiver<Result<http_body::Frame<bytes::Bytes>, std::io::Error>>,
+    // Borrows `inner`, so it is declared (and dropped) first.
     inner_fut: Option<
         Pin<
             Box<
@@ -464,6 +464,8 @@ pub(crate) struct Http1Body {
             >,
         >,
     >,
+    // In an `Arc`, so the borrow holds when the body moves.
+    inner: Arc<AsyncReceiver<Result<http_body::Frame<bytes::Bytes>, std::io::Error>>>,
     send_continue_body: Option<Arc<ContinueSignal>>,
 }
 
@@ -502,7 +504,8 @@ impl Body for Http1Body {
             }
 
             let fut = this.inner.recv();
-            // SAFETY: inner_fut lives as long as inner after storing in struct
+            // SAFETY: the future borrows the receiver inside the `Arc`, which keeps
+            // its address when the body moves and is dropped after `inner_fut`.
             let fut = unsafe {
                 std::mem::transmute::<
                     kanal::ReceiveFuture<
@@ -517,5 +520,38 @@ impl Body for Http1Body {
             };
             this.inner_fut = Some(Box::pin(fut));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pending_wait_survives_moving_the_body() {
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        let (tx, rx) = kanal::bounded_async(2);
+        let mut body = Box::new(Http1Body {
+            inner_fut: None,
+            inner: Arc::new(rx),
+            send_continue_body: None,
+        });
+        assert!(Pin::new(&mut *body).poll_frame(&mut cx).is_pending());
+
+        let moved = *body;
+        let mut body = Box::new(moved);
+        tx.try_send(Ok(http_body::Frame::data(bytes::Bytes::from_static(
+            b"data",
+        ))))
+        .unwrap();
+        assert!(Pin::new(&mut *body).poll_frame(&mut cx).is_ready());
+
+        // Park another wait, then move the body and drop it with the wait parked.
+        assert!(Pin::new(&mut *body).poll_frame(&mut cx).is_pending());
+        let moved = {
+            let old = body;
+            *old
+        };
+        drop(Box::new(moved));
     }
 }

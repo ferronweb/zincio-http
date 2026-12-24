@@ -38,14 +38,15 @@ pin_project! {
     /// Drives one stream task: runs the handler, forwards its response, and
     /// signals [`StreamMsg::Closed`] on every exit path.
     pub(crate) struct StreamDriver<Fut, ResB> {
+        // Borrows `msg_tx`, so it is declared (and dropped) first.
+        #[pin]
+        msg_tx_fut: Option<kanal::SendFuture<'static, StreamMsg>>,
         msg_tx: kanal::AsyncSender<StreamMsg>,
         reset_rx: kanal::AsyncReceiver<u32>,
         // Pokes the connection's drive loop when a message lands in
         // the channel, so responses are delivered even while the peer
         // idles.
         wake_tx: kanal::AsyncSender<()>,
-        #[pin]
-        msg_tx_fut: Option<kanal::SendFuture<'static, StreamMsg>>,
         queue: VecDeque<StreamMsg>,
         // Set once the terminal StreamMsg::Closed lands in the queue;
         // the task only drains from then on.
@@ -112,10 +113,10 @@ impl<Fut, ResB> StreamDriver<Fut, ResB> {
         )>,
     ) -> Self {
         Self {
+            msg_tx_fut: None,
             msg_tx,
             reset_rx,
             wake_tx,
-            msg_tx_fut: None,
             // Grows on demand; steady state holds only a few messages.
             queue: VecDeque::new(),
             done: false,

@@ -1,10 +1,4 @@
-//! Smoke test: drives the scenario server with the reference `h2` client.
-//!
-//! This deliberately uses no containers. Its job is to prove that the scenario
-//! table, the routes, and the server configuration agree with each other, so
-//! that when a containerised third-party client later fails, the failure is
-//! attributable to the server or to that client rather than to a mistake in the
-//! matrix itself.
+//! Smoke test: drives the scenario server with the reference `h2` client (no Docker required)
 
 use std::time::Duration;
 
@@ -209,8 +203,7 @@ async fn single_step_scenarios_match_their_expectations() {
                 expect,
             } => (*method, *path, *upload_len, *expect),
             other => {
-                // Multi-step scenarios need dedicated coverage; they are not
-                // silently passed off as verified here.
+                // Multi-step scenarios need dedicated coverage...
                 eprintln!(
                     "note: {} covers a non-Request step ({}), covered by its own test",
                     scenario.name,
@@ -236,9 +229,8 @@ async fn single_step_scenarios_match_their_expectations() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn large_response_matches_the_pattern_digest() {
-    // The 1 MiB body is the scenario that regressed in 0.4.8 (connection-level
-    // flow control resetting the stream), so it is asserted directly and by
-    // name rather than only through the generic table walk.
+    // Based on the scenario where hyper didn't work due to the bug in zincio-http:
+    // flow-control reset on large response bodies
     let addr = h2_addr().await;
     let mut conn = Conn::open(addr).await;
     let observed = tokio::time::timeout(
@@ -260,8 +252,6 @@ async fn large_response_matches_the_pattern_digest() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn aborting_one_stream_leaves_the_connection_usable() {
-    // The regression behind `h3_multiplex_repro`: a client that walks away
-    // mid-response must not cost the whole connection.
     let addr = h2_addr().await;
     let mut conn = Conn::open(addr).await;
 
@@ -324,9 +314,7 @@ async fn aborting_one_stream_leaves_the_connection_usable() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn many_headers_are_accepted_and_big_headers_are_refused() {
-    // These two scenarios share one limit, so they are asserted together: if
-    // the limit moved, this test fails rather than both scenarios silently
-    // changing meaning.
+    // These two scenarios share one limit, so they are asserted together...
     let addr = h2_addr().await;
     let mut conn = Conn::open(addr).await;
 

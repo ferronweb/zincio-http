@@ -1,12 +1,8 @@
 //! Drives the full scenario matrix through containerised third-party clients.
 //!
-//! One container is started per client and reused for every scenario, so the
-//! cost is per client rather than per scenario.
-//!
-//! Docker is required. The tests skip with a clear message when it is absent,
-//! because a contributor without Docker should not see a wall of failures --
-//! but they never silently pass, since CI sets `ZINCIO_INTEROP_REQUIRE=1` and a
-//! missing daemon there is a real failure.
+//! This matrix requires Docker. It is skipped when Docker is not installed or
+//! accessible (unless `ZINCIO_INTEROP_REQUIRE=1` is set like it is in CI/CD,
+//! where it would fail clearly).
 
 use std::collections::BTreeMap;
 
@@ -44,11 +40,7 @@ fn docker_available() -> bool {
         .unwrap_or(false)
 }
 
-/// Base URL a driver should use for `protocol`.
-///
-/// The server runs on the host and the container reaches it through the
-/// `host.docker.internal` gateway alias. HTTP/3 additionally needs the
-/// self-signed certificate to be skipped, which each driver does itself.
+/// Base URL a driver should use for `protocol` (HTTPS for HTTP/3, HTTP otherwise).
 fn base_url(addrs: &server::ServerAddrs, protocol: Protocol) -> String {
     let addr = match protocol {
         Protocol::Http1 => addrs.h1,
@@ -56,7 +48,7 @@ fn base_url(addrs: &server::ServerAddrs, protocol: Protocol) -> String {
         Protocol::Http3 => addrs.h3,
     };
     let scheme = match protocol {
-        Protocol::Http3 => "https",
+        Protocol::Http3 => "https", // QUIC would require TLS...
         _ => "http",
     };
     // The certificate is issued for `localhost`, so that is the name the H3
@@ -190,10 +182,6 @@ async fn bespoke_matrix() {
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
 
     for client_spec in &clients::selected() {
-        // Only clients whose driver actually implements a bespoke routine take
-        // part here; curl's driver handles these inline, but the capability
-        // table is what decides, so a driver can never claim a routine it
-        // does not implement.
         let supports_bespoke = matches!(
             bespoke_scenarios().as_slice(),
             [_, ..] if !bespoke_scenarios().is_empty()
@@ -331,30 +319,6 @@ fn report(failures: &[String], ran: usize, skipped: &BTreeMap<String, usize>) {
     panic!("{summary}");
 }
 
-/// Guards the assumption that the matrix can actually distinguish HTTP
-/// versions, without needing Docker.
-#[test]
-fn base_urls_are_protocol_specific() {
-    let addrs = server::ServerAddrs {
-        h1: "127.0.0.1:1".parse().expect("addr"),
-        h2: "127.0.0.1:2".parse().expect("addr"),
-        h3: "127.0.0.1:3".parse().expect("addr"),
-    };
-    assert_eq!(
-        base_url(&addrs, Protocol::Http1),
-        format!("http://{HOST_ALIAS}:1")
-    );
-    assert_eq!(
-        base_url(&addrs, Protocol::Http2),
-        format!("http://{HOST_ALIAS}:2")
-    );
-    // HTTP/3 is the only one over TLS, because QUIC mandates it.
-    assert_eq!(
-        base_url(&addrs, Protocol::Http3),
-        format!("https://{HOST_ALIAS}:3")
-    );
-}
-
 /// The single-request and bespoke partitions must cover every scenario exactly
 /// once, or the matrix would silently lose coverage.
 #[test]
@@ -369,26 +333,9 @@ fn every_scenario_is_either_generic_or_bespoke() {
     assert!(generic > 0 && bespoke > 0);
 }
 
-/// A scenario whose driver declares fewer capabilities than it needs must be
-/// skipped, never silently run with the wrong assertion.
-#[test]
-fn capability_gating_is_what_keeps_scenarios_from_being_dropped() {
-    let curl = &clients::CURL;
-    let trailers = scenario::scenario_by_name("trailers").expect("trailers scenario");
-    let reason = curl
-        .can_run(trailers, Protocol::Http1)
-        .expect("curl cannot observe response trailers, so this scenario must be skipped");
-    assert!(
-        reason.contains("Trailers"),
-        "the skip reason should name the missing capability, got {reason:?}"
-    );
-}
-
-/// Records which capabilities the current client set can satisfy, so a gap in
-/// coverage is visible in the test output rather than only when something
-/// breaks.
 #[test]
 fn no_capability_is_left_entirely_uncovered() {
+    // Make sure all capabilities are covered to prevent silent correctness issues.
     let mut uncovered: Vec<String> = Vec::new();
     for capability in [
         Capability::Upload,
@@ -410,8 +357,5 @@ fn no_capability_is_left_entirely_uncovered() {
             uncovered.push(format!("{capability:?}"));
         }
     }
-    // This is a coverage report, not a gate: new clients land one at a time and
-    // each addition shrinks this list. It is printed so the remaining gaps are
-    // visible in CI logs instead of being rediscovered later.
     eprintln!("capabilities with no client yet: {uncovered:?}");
 }

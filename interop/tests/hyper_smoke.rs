@@ -1,11 +1,4 @@
-//! Smoke test: drives the scenario server with hyper, in process.
-//!
-//! hyper is the client that found the 0.4.8 large-body flow-control bug, so
-//! this file replays that regression directly: hyper's flow-control strategy
-//! is independent of both the `h2` crate's (which needs manual
-//! `release_capacity`) and curl's, which makes it a third opinion on the same
-//! behavior. No containers are involved; this validates the matrix inputs
-//! before any containerised client runs them.
+//! Smoke test: drives the scenario server with hyper, in process (no Docker required).
 
 use std::time::Duration;
 
@@ -100,7 +93,10 @@ impl ConnAny {
         upload: Vec<u8>,
         extra: &[(String, String)],
     ) -> Result<(StatusCode, Vec<u8>), String> {
-        let mut builder = Request::builder().method(method).uri(&url).header("x-interop", "1");
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(&url)
+            .header("x-interop", "1");
         for (name, value) in extra {
             builder = builder.header(name.as_str(), value.as_str());
         }
@@ -138,8 +134,7 @@ async fn addr_for(protocol: Protocol) -> std::net::SocketAddr {
         .expect("listener address")
 }
 
-/// Checks a response against an expectation, mirroring the container harness
-/// so the two stay comparable.
+/// Checks a response against an expectation, (similar to containerized clients)
 fn check(name: &str, protocol: Protocol, expect: Expect, status: StatusCode, body: &[u8]) {
     let label = format!("{name} over {}", protocol.name());
     match expect {
@@ -150,14 +145,18 @@ fn check(name: &str, protocol: Protocol, expect: Expect, status: StatusCode, bod
             );
         }
         _ => {
-            let want_len = expect.body_len().expect("successful expectation has a length");
+            let want_len = expect
+                .body_len()
+                .expect("successful expectation has a length");
             assert_eq!(status, StatusCode::OK, "{label}: expected 200");
             assert_eq!(
                 body.len(),
                 want_len,
                 "{label}: expected {want_len} body bytes"
             );
-            let want_sha = expect.body_digest().expect("successful expectation has a digest");
+            let want_sha = expect
+                .body_digest()
+                .expect("successful expectation has a digest");
             assert_eq!(
                 scenario::digest_hex(body),
                 want_sha,
@@ -241,18 +240,10 @@ async fn hyper_matches_the_scenario_matrix() {
 
         // big_header_rejected: refused either as a 4xx or as a transport error.
         let mut conn = ConnAny::open(protocol, addr).await;
-        let big = vec![(
-            "x-big".to_owned(),
-            "v".repeat(scenario::BIG_HEADER_LEN),
-        )];
+        let big = vec![("x-big".to_owned(), "v".repeat(scenario::BIG_HEADER_LEN))];
         let refused = match tokio::time::timeout(
             Duration::from_secs(30),
-            conn.request(
-                "GET",
-                "http://localhost/small".to_owned(),
-                vec![],
-                &big,
-            ),
+            conn.request("GET", "http://localhost/small".to_owned(), vec![], &big),
         )
         .await
         {
@@ -271,8 +262,7 @@ async fn hyper_matches_the_scenario_matrix() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn hyper_concurrent_streams_all_complete() {
-    // Thirty-two concurrent streams on one HTTP/2 connection, each digest
-    // checked: the same shape as the container concurrency scenario, driven
+    // Similar as the container concurrency scenario, but driven
     // here by hyper's own multiplexing.
     let addr = addr_for(Protocol::H2).await;
     let mut conn = ConnAny::open(Protocol::H2, addr).await;
@@ -290,10 +280,7 @@ async fn hyper_concurrent_streams_all_complete() {
                 .header("x-interop", "1")
                 .body(Full::new(Bytes::new()))
                 .expect("build request");
-            let response = sender
-                .send_request(request)
-                .await
-                .expect("send_request");
+            let response = sender.send_request(request).await.expect("send_request");
             assert_eq!(response.status(), StatusCode::OK);
             let body = response
                 .into_body()

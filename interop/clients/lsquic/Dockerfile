@@ -1,14 +1,8 @@
 # lsquic driver image: LiteSpeed's QUIC + HTTP/3 stack.
 #
-# lsquic is the QUIC stack behind LiteSpeed/OpenLiteSpeed and the `lsquic`
-# command-line client, so its TLS (BoringSSL), QPACK, and loss recovery are a
-# genuinely independent H3 opinion in the matrix.
-#
-# BoringSSL and lsquic are pinned by commit so an upstream release cannot
-# turn into an unexplained matrix failure.
-#
-# The build stage clones and compiles both libraries from source; the runtime
-# carries only the statically linked driver.
+# lsquic is the QUIC stack used by LiteSpeed/OpenLiteSpeed web servers,
+# and has their own QUIC (with TLS via BoringSSL), HTTP/3, QPACK,
+# and loss recovery implementations.
 
 FROM debian:bookworm-slim AS build
 RUN apt-get update && apt-get install -y --no-install-recommends \

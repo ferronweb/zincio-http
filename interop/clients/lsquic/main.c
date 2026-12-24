@@ -9,17 +9,14 @@
 #include "endpoint.h"
 #include "types.h"
 
-// Harness-wide constants, mirroring scenario.rs. They are inputs to the
-// requests this driver makes, not expectations: the harness still decides
-// whether what came back is correct.
 #define SMALL_LEN 1024
 #define BIG_HEADER_LEN (32 * 1024)
 #define LONG_URI_LEN (8 * 1024)
 #define MANY_HEADERS 200
 #define ABORT_AFTER (64 * 1024)
 
-// Generous enough for the 1 MiB transfers on a loaded CI runner; the harness
-// has its own (longer) timeout around the whole exec.
+// Generous enough for the 1 MiB transfers on a loaded CI runner,
+// and the runner has its own, longer timeout.
 #define SCENARIO_DEADLINE_MS 100000
 
 typedef struct {
@@ -473,8 +470,6 @@ static void run_idle(const char *base_url, const char *method, const char *path,
 
 int main(int argc, char *argv[]) {
     if (argc == 1) {
-        // Idle mode: the container's main process. Announce readiness for the
-        // harness, then sleep; scenarios arrive via exec.
         printf("interop-driver ready\n");
         fflush(stdout);
         for (;;) {

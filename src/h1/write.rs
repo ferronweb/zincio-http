@@ -6,14 +6,16 @@ use http_body::Body;
 use http_body_util::BodyExt;
 use tokio::io::AsyncWriteExt;
 
-use crate::h1::{
-    write_chunk_size, Http1, ZerocopyResponse, ZerocopySend, WRITE_BUF_BATCH_THRESHOLD,
+use crate::{
+    h1::{write_chunk_size, Http1Write, ZerocopyResponse, ZerocopySend, WRITE_BUF_BATCH_THRESHOLD},
+    Http1Options,
 };
 
-impl<Io> Http1<Io>
+impl<Io> Http1Write<Io>
 where
-    Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + 'static,
+    Io: tokio::io::AsyncWrite + Unpin + 'static,
 {
+    #[allow(clippy::too_many_arguments)]
     #[inline]
     pub(crate) async fn write_response<Z: ZerocopySend<Io>>(
         &mut self,
@@ -24,9 +26,11 @@ where
         write_trailers: bool,
         is_head: bool,
         zerocopy: &mut Z,
+        options: &Http1Options,
+        cached_headers: &std::cell::RefCell<Option<HeaderMap>>,
     ) -> Result<(), std::io::Error> {
         // Date header
-        if self.options.send_date_header {
+        if options.send_date_header {
             let headers = response.headers_mut();
             if !headers.contains_key(header::DATE) {
                 headers.insert(header::DATE, self.get_date_header_value());
@@ -132,15 +136,20 @@ where
                         // Zerocopy
                         unsafe {
                             self.write_buf
-                                .flush(&mut self.io, self.options.enable_vectored_write)
+                                .flush(&mut self.io, options.enable_vectored_write)
                                 .await?
                         };
+
+                        // SAFETY: the borrowed I/O would be used for zerocopy only,
+                        // and zerocopy.send would drop the reference when the future itself is
+                        // dropped anyway...
+                        let zerocopy_io = unsafe { self.io.borrow_for_zerocopy() };
                         zerocopy
-                            .send(zero_copy, &mut self.io, content_length)
+                            .send(zero_copy, zerocopy_io, content_length)
                             .await?;
                         self.io.flush().await?;
                         let reclaimed_headers = parts.headers;
-                        self.cached_headers = Some(reclaimed_headers);
+                        *cached_headers.borrow_mut() = Some(reclaimed_headers);
                         return Ok(());
                     }
                 }
@@ -159,7 +168,7 @@ where
                     if !first_chunk {
                         let _ = unsafe {
                             self.write_buf
-                                .flush(&mut self.io, self.options.enable_vectored_write)
+                                .flush(&mut self.io, options.enable_vectored_write)
                                 .await
                         };
                         let _ = self.io.flush().await;
@@ -194,7 +203,7 @@ where
                         while self.write_buf.len() >= WRITE_BUF_BATCH_THRESHOLD {
                             let bytes_written = unsafe {
                                 self.write_buf
-                                    .write(&mut self.io, self.options.enable_vectored_write)
+                                    .write(&mut self.io, options.enable_vectored_write)
                                     .await?
                             };
                             if bytes_written == 0 {
@@ -241,12 +250,12 @@ where
         }
         unsafe {
             self.write_buf
-                .flush(&mut self.io, self.options.enable_vectored_write)
+                .flush(&mut self.io, options.enable_vectored_write)
                 .await?;
         }
         self.io.flush().await?;
         let reclaimed_headers = parts.headers;
-        self.cached_headers = Some(reclaimed_headers);
+        *cached_headers.borrow_mut() = Some(reclaimed_headers);
 
         Ok(())
     }

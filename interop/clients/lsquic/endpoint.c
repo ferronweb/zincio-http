@@ -39,18 +39,6 @@ uint64_t driver_now_ms(void) {
     return (uint64_t)ts.tv_sec * 1000U + (uint64_t)ts.tv_nsec / 1000000U;
 }
 
-static char *driver_strdup(const char *s) {
-    if (s == NULL) {
-        return NULL;
-    }
-    size_t len = strlen(s);
-    char *copy = malloc(len + 1);
-    if (copy != NULL) {
-        memcpy(copy, s, len + 1);
-    }
-    return copy;
-}
-
 static void driver_result_set_error(driver_result_t *result, const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
@@ -59,7 +47,7 @@ static void driver_result_set_error(driver_result_t *result, const char *fmt, ..
     int needed = vsnprintf(NULL, 0, fmt, copy);
     va_end(copy);
     if (needed < 0) {
-        result->error = driver_strdup("internal_error");
+        result->error = strdup("internal_error");
     } else {
         result->error = malloc((size_t)needed + 1);
         if (result->error != NULL) {
@@ -526,7 +514,7 @@ static void driver_endpoint_fail(driver_endpoint_t *endpoint, const char *fmt, .
     }
     va_end(args);
     if (endpoint->error == NULL) {
-        endpoint->error = driver_strdup("internal_error");
+        endpoint->error = strdup("internal_error");
     }
     if (endpoint->conn != NULL) {
         lsquic_conn_close(endpoint->conn);

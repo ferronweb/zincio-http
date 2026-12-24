@@ -1,20 +1,16 @@
-// Interop driver built on neqo (Mozilla's QUIC + HTTP/3 stack).
-//
-// Usage:
-//   interop-driver BASE_URL PROTOCOL SCENARIO [key=value ...]
-//   interop-driver --selftest
-//   interop-driver                      # idle mode: announce readiness, sleep
-//
-// Prints one observation line per request on stdout:
-//   status=<u16> len=<n> sha=<hex|-> trailers=<0|1> hints=<0|1> err=<text>
-//
-// neqo is the QUIC + HTTP/3 implementation used in Firefox. Its client is the
-// stable, production-hardened side (the server side exists only to test the
-// client), which is exactly the opinion this matrix wants on the server's
-// HTTP/3 behaviour. It speaks only HTTP/3.
-//
-// The harness (interop/src/client.rs) decides whether an observation is
-// acceptable; this driver only reports what it saw.
+//! Interop driver built on neqo (Mozilla's QUIC + HTTP/3 stack).
+//!
+//! Usage:
+//!   interop-driver BASE_URL PROTOCOL SCENARIO [key=value ...]
+//!   interop-driver --selftest
+//!   interop-driver                      # idle mode: announce readiness, sleep
+//!
+//! Prints one observation line per request on stdout:
+//!   status=<u16> len=<n> sha=<hex|-> trailers=<0|1> hints=<0|1> err=<text>
+//!
+//! neqo is the QUIC + HTTP/3 implementation used in Firefox. Its client is the
+//! stable, production-hardened side (the server side exists only to test the
+//! client). It speaks only HTTP/3.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -27,19 +23,19 @@ use neqo_http3::{Header, Http3Client, Http3ClientEvent, Http3Parameters, Http3St
 use neqo_transport::{EmptyConnectionIdGenerator, Output};
 use sha2::{Digest as _, Sha256};
 
-// H3_REQUEST_CANCELLED (RFC 9114 section 8.1.2): the client is no longer
-// interested in this stream.
+/// H3_REQUEST_CANCELLED (RFC 9114 section 8.1.2): the client is no longer
+/// interested in this stream.
 const H3_REQUEST_CANCELLED: u64 = 0x10c;
 
-// How long one scenario may take overall. The harness has its own (longer)
-// timeout around the whole exec.
+/// How long one scenario may take overall. The runner has its own,
+/// longer timeout.
 const SCENARIO_DEADLINE: Duration = Duration::from_secs(100);
 
-// How long the QUIC handshake may take.
+/// How long the QUIC handshake may take.
 const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(15);
 
-// Abort threshold for the abort_midstream scenario, matching the other H3
-// drivers.
+/// Abort threshold for the abort_midstream scenario, matching the other H3
+/// drivers.
 const ABORT_AFTER: usize = 64 * 1024;
 
 /// The shared ABCD body pattern, matching the server and the harness.
@@ -72,7 +68,7 @@ fn emit_failure(err: &str) {
 }
 
 /// Splits a harness base URL (`https://host:port`) into host and socket
-/// address. The harness always passes a literal host that resolves.
+/// address.
 fn split_base(base_url: &str) -> Result<(String, SocketAddr), String> {
     let without_scheme = base_url
         .split_once("://")
@@ -157,9 +153,7 @@ impl Endpoint {
             }
             match event {
                 Http3ClientEvent::AuthenticationNeeded => {
-                    // Test-only: the scenario server generates a fresh
-                    // self-signed certificate per run, so there is nothing
-                    // stable to pin.
+                    // It's test code anyway...
                     self.client
                         .authenticated(nss::AuthenticationStatus::Ok, Instant::now());
                 }
@@ -171,15 +165,15 @@ impl Endpoint {
                 } => {
                     if let Some(resp) = resps.get_mut(&stream_id) {
                         classify_headers(&headers, interim, resp);
-                        // A trailer block ends the stream; there is no body
-                        // after it.
+                        // A trailer block ends the stream, and there is no body
+                        // after it...
                         if fin && resp.trailers {
                             resp.done = true;
                         }
                     }
                 }
                 Http3ClientEvent::DataReadable { stream_id } => {
-                    // A reset stream may still report readable; a failed
+                    // A reset stream may still report readable, but a failed
                     // stream stays failed.
                     if resps.get(&stream_id).is_some_and(|r| r.failed) {
                         continue;
@@ -216,8 +210,6 @@ impl Endpoint {
                     }
                 }
                 Http3ClientEvent::DataWritable { stream_id } => {
-                    // Push pending upload bytes; a partial write leaves the
-                    // remainder for the next writable event.
                     let now = Instant::now();
                     if let Some(resp) = resps.get_mut(&stream_id) {
                         while !resp.pending_upload.is_empty() {
@@ -273,14 +265,8 @@ impl Endpoint {
         }
     }
 
-    /// One event-loop iteration: handle events, flush sends, then wait for the
-    /// next packet (or the client's callback delay).
-    ///
-    /// Note this deliberately performs a full cycle even when `resps` is
-    /// empty or already complete: the handshake loop calls it before any
-    /// stream is tracked, and returning early there would never send the
-    /// Initial flight. Termination on completed streams is the caller's job
-    /// (see [`Self::drive`]).
+    /// Perform one event-loop iteration, which handles events, flushes sends,
+    /// and then waits for the next packet (or the client's callback delay).
     fn iterate(
         &mut self,
         resps: &mut HashMap<neqo_transport::StreamId, Resp>,
@@ -343,8 +329,7 @@ impl Endpoint {
         }
     }
 
-    /// Closes the connection politely. Best-effort: the observation is already
-    /// collected by the time this runs.
+    /// Closes the connection gracefully (best-effort function).
     fn close_gracefully(&mut self) {
         let _ = self.flush();
         self.client.close(Instant::now(), 0, "kthxbye");
@@ -418,8 +403,7 @@ fn start_request(
         .map(|(name, value)| Header::new(name.clone(), value.clone().into_bytes()))
         .collect();
 
-    // A fresh connection may briefly refuse new streams; pumping once is what
-    // unblocks it.
+    // A fresh connection may briefly refuse new streams...
     let id = loop {
         match endpoint
             .client
@@ -538,9 +522,8 @@ fn run_generic(
             Ok(())
         }
         Err(err) => {
-            // A transport failure is itself the observation: for
-            // big_header_rejected it is a conforming refusal, for everything
-            // else the harness reports it as a failure.
+            // Report the transport failure as the observation, as big header rejection
+            // refusal would be expected by the test runner.
             emit_failure(&err.replace(' ', "_"));
             Ok(())
         }
@@ -565,8 +548,6 @@ fn run_concurrency(base_url: &str, path: &str, count: usize) -> Result<(), Strin
         )?;
         ids.push(id);
     }
-    // Every stream must produce a line, even on failure: a missing line is a
-    // driver bug, while an error line lets the harness attribute the failure.
     match endpoint.drive(&mut resps, deadline) {
         Ok(()) => {
             endpoint.close_gracefully();
@@ -601,8 +582,8 @@ fn run_abort(base_url: &str, path: &str) -> Result<(), String> {
         Vec::new(),
     )?;
 
-    // Read a bounded prefix, then cancel the stream: the client is no longer
-    // interested in this response.
+    // Read a bounded prefix, then cancel the stream (the client is no longer
+    // interested in this response).
     loop {
         if matches!(
             endpoint.client.state(),
@@ -651,10 +632,8 @@ fn run_abort(base_url: &str, path: &str) -> Result<(), String> {
 }
 
 fn run_idle(base_url: &str, method: &str, path: &str, idle_ms: u64) -> Result<(), String> {
-    // Holding one connection idle past the server timeout and then requesting
-    // exercises the reaped path, and a transparent reconnect covers the case
-    // where the idle connection is already gone -- which is what the scenario
-    // asserts.
+    // Hold one connection idle past the server timeout and then send a request
+    // to test idle connection handling.
     let deadline = Instant::now() + SCENARIO_DEADLINE;
     let full_path = build_path("idle_reuse", path);
 
@@ -681,9 +660,6 @@ fn run_idle(base_url: &str, method: &str, path: &str, idle_ms: u64) -> Result<()
             if attempt.is_ok() {
                 return Ok(());
             }
-            // The idle connection was reaped. Reconnecting is the correct
-            // client behaviour, and "reconnectable" is what the scenario
-            // asserts.
         }
         Err(_) => std::thread::sleep(Duration::from_millis(idle_ms)),
     }
@@ -720,8 +696,6 @@ fn main() {
         return;
     }
     if argv.is_empty() {
-        // Idle mode: the container's main process. Announce readiness for the
-        // harness, then sleep; scenarios arrive via exec.
         println!("interop-driver ready");
         loop {
             std::thread::sleep(Duration::from_secs(3600));
@@ -732,9 +706,7 @@ fn main() {
         std::process::exit(2);
     }
 
-    // NSS backs neqo's TLS. Initialising without a database is enough: the
-    // driver approves the scenario server's certificate explicitly per
-    // connection (see AuthenticationNeeded above).
+    // neqo's TLS uses NSS
     nss::init().expect("NSS initialisation failed");
 
     let base_url = argv[0].clone();

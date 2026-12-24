@@ -316,12 +316,16 @@ async fn wait_for_encoder(shared: &Arc<SharedCodecs>, _stream_id: u64) {
     }
 }
 
-/// Writes an interim (1xx) response HEADERS frame.
+/// Writes an interim (1xx) response HEADERS frame, waiting for the peer's
+/// SETTINGS first.
 #[inline]
 async fn send_interim_response(
     stream: &SharedRequest,
+    shared: &Arc<SharedCodecs>,
+    stream_id: u64,
     status: StatusCode,
 ) -> Result<(), std::io::Error> {
+    wait_for_encoder(shared, stream_id).await;
     let mut guard = stream.lock().await;
     std::future::poll_fn(|cx| guard.poll_send_response(cx, status, &http::HeaderMap::new()))
         .await
@@ -585,7 +589,9 @@ async fn handle_request<F, Fut, ResB, ResBE, ResE>(
                 early_hints_open = false;
             }
             None => {
-                if let Err(error) = send_interim_response(&stream, StatusCode::CONTINUE).await {
+                if let Err(error) =
+                    send_interim_response(&stream, &shared, stream_id, StatusCode::CONTINUE).await
+                {
                     report(&stream_error_callback, stream_id, &error);
                     abort(&stream).await;
                     return;
@@ -637,7 +643,9 @@ async fn handle_request<F, Fut, ResB, ResBE, ResE>(
         && !response.status().is_client_error()
         && !response.status().is_server_error()
     {
-        if let Err(error) = send_interim_response(&stream, StatusCode::CONTINUE).await {
+        if let Err(error) =
+            send_interim_response(&stream, &shared, stream_id, StatusCode::CONTINUE).await
+        {
             report(&stream_error_callback, stream_id, &error);
             abort(&stream).await;
             return;

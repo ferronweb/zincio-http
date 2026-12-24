@@ -275,33 +275,18 @@ impl Fixture {
 
     /// Advertises a QPACK table capacity, allowing dynamic-table encoding.
     async fn new_with_capacity(conn: quinn::Connection, capacity: u64, blocked: u64) -> Self {
-        let mut control = conn.open_uni().await.expect("control stream");
-        let mut encoder_stream = conn.open_uni().await.expect("encoder stream");
-        let mut decoder_stream = conn.open_uni().await.expect("decoder stream");
+        let mut fixture = Self::new_deferred(conn, capacity, blocked).await;
+        fixture.write_prelude(capacity, blocked).await;
+        fixture
+    }
 
-        let mut settings = Settings::new();
-        settings.insert(SETTINGS_QPACK_MAX_TABLE_CAPACITY, capacity);
-        settings.insert(SETTINGS_QPACK_BLOCKED_STREAMS, blocked);
-        settings.insert(SETTINGS_MAX_FIELD_SECTION_SIZE, 262_144);
-        let mut buf = BytesMut::new();
-        write_varint(&mut buf, 0x00);
-        Frame::Settings(settings).encode(&mut buf);
-        control.write_all(&buf).await.expect("write settings");
-
-        let mut buf = BytesMut::new();
-        write_varint(&mut buf, 0x02);
-        encoder_stream
-            .write_all(&buf)
-            .await
-            .expect("encoder prelude");
-
-        let mut buf = BytesMut::new();
-        write_varint(&mut buf, 0x03);
-        decoder_stream
-            .write_all(&buf)
-            .await
-            .expect("decoder prelude");
-
+    /// Opens the unidirectional streams and advertises the QPACK table
+    /// capacity in `decoder`, but leaves the control prelude (SETTINGS)
+    /// unwritten until [`Fixture::write_prelude`] is called.
+    async fn new_deferred(conn: quinn::Connection, capacity: u64, blocked: u64) -> Self {
+        let control = conn.open_uni().await.expect("control stream");
+        let encoder_stream = conn.open_uni().await.expect("encoder stream");
+        let decoder_stream = conn.open_uni().await.expect("decoder stream");
         Fixture {
             conn,
             encoder: Encoder::new(0, false),
@@ -312,6 +297,32 @@ impl Fixture {
             server_encoder: None,
             started_at: std::time::Instant::now(),
         }
+    }
+
+    /// Writes the client's SETTINGS and the QPACK stream type preludes.
+    async fn write_prelude(&mut self, capacity: u64, blocked: u64) {
+        let mut settings = Settings::new();
+        settings.insert(SETTINGS_QPACK_MAX_TABLE_CAPACITY, capacity);
+        settings.insert(SETTINGS_QPACK_BLOCKED_STREAMS, blocked);
+        settings.insert(SETTINGS_MAX_FIELD_SECTION_SIZE, 262_144);
+        let mut buf = BytesMut::new();
+        write_varint(&mut buf, 0x00);
+        Frame::Settings(settings).encode(&mut buf);
+        self.control.write_all(&buf).await.expect("write settings");
+
+        let mut buf = BytesMut::new();
+        write_varint(&mut buf, 0x02);
+        self.encoder_stream
+            .write_all(&buf)
+            .await
+            .expect("encoder prelude");
+
+        let mut buf = BytesMut::new();
+        write_varint(&mut buf, 0x03);
+        self.decoder_stream
+            .write_all(&buf)
+            .await
+            .expect("decoder prelude");
     }
 
     /// Opens a request stream and writes the HEADERS frame for `headers`.
@@ -984,6 +995,63 @@ async fn fixture_client_expect_100_continue() {
             .await;
         let stream_id = u64::from(recv.id());
         let mut reader = FrameReader::new();
+
+        let first = reader.next(&mut recv).await.expect("interim response");
+        let Frame::Headers(block) = first else {
+            panic!("first frame is not HEADERS: {first:?}");
+        };
+        let interim = fixture.decode(&block, stream_id);
+        let status = interim
+            .iter()
+            .find(|(name, _)| name.as_ref() == b":status")
+            .map(|(_, value)| value.as_ref());
+        assert_eq!(status, Some(b"100".as_slice()));
+
+        Fixture::write_data(&mut send, b"continue-body").await;
+        send.finish().expect("finish request");
+
+        let (sections, data) = fixture.response(recv).await;
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].get(":status").map(String::as_str), Some("200"));
+        assert_eq!(data, b"got 13 bytes");
+
+        server.shutdown();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fixture_client_expect_100_continue_before_settings() {
+    with_timeout(async {
+        let (_server_ep, _client_ep, client_conn, server_conn) = loopback_pair().await;
+        let server = NativeServer::start(server_conn, Http3Options::new(), |request| async move {
+            let (_, body) = request.into_parts();
+            let (bytes, _) = read_body_and_trailers(body).await;
+            Ok::<_, std::convert::Infallible>(
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .body(Full::new(Bytes::from(format!("got {} bytes", bytes.len()))))
+                    .expect("response"),
+            )
+        });
+
+        let mut fixture = Fixture::new_deferred(client_conn, 0, 0).await;
+        let (mut send, mut recv) = fixture
+            .request_open(&pseudo(&[
+                (":method", "POST"),
+                (":scheme", "https"),
+                (":authority", "localhost"),
+                (":path", "/continue"),
+                ("expect", "100-continue"),
+            ]))
+            .await;
+        let stream_id = u64::from(recv.id());
+        let mut reader = FrameReader::new();
+
+        // Let the server accept the request and reach the point of sending
+        // the interim response before it has received our SETTINGS.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        fixture.write_prelude(0, 0).await;
 
         let first = reader.next(&mut recv).await.expect("interim response");
         let Frame::Headers(block) = first else {

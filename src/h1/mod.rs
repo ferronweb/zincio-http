@@ -455,7 +455,12 @@ where
             let maybe_content_length = request
                 .headers()
                 .get(header::CONTENT_LENGTH)
-                .map(|v| v.to_str().ok().and_then(|v| v.parse::<u64>().ok()))
+                .map(|v| {
+                    v.to_str()
+                        .ok()
+                        .filter(|v| v.bytes().next().is_some_and(|c| c.is_ascii_digit()))
+                        .and_then(|v| v.parse::<u64>().ok())
+                })
                 .unwrap_or(Some(0));
             let maybe_chunked = request
                 .headers()

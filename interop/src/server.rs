@@ -1,9 +1,7 @@
-//! Starts the native server on all three protocols for the interop matrix.
+//! Starts the zincio-http server for HTTP/1.x, HTTP/2, and HTTP/3 for the interop matrix.
 //!
-//! HTTP/1.1 and HTTP/2 are served over cleartext TCP. HTTP/2 is served as h2c
-//! (prior-knowledge) rather than over TLS so that clients do not have to be
-//! configured with a trust anchor, which keeps the container drivers to a
-//! handful of flags. HTTP/3 is served over QUIC with a self-signed certificate,
+//! HTTP/1.1 and HTTP/2 are served over cleartext TCP (HTTP/2 as h2c), so to not
+//! require a TLS certificate. HTTP/3 is served over QUIC with a self-signed certificate,
 //! which QUIC requires and which every HTTP/3 client can be told to skip.
 //!
 //! Listeners bind `0.0.0.0` on ephemeral ports. The ports are reported back so
@@ -25,9 +23,7 @@ use crate::routes;
 /// Header-list budget shared by the HTTP/2 and HTTP/3 servers.
 ///
 /// This is deliberately small so the `big_header_rejected` scenario is
-/// deterministic rather than dependent on implementation defaults, and
-/// deliberately large enough that the `many_headers` scenario still fits.
-/// See the unit test `header_list_budget_is_consistent_with_the_header_scenarios`.
+/// deterministic, and deliberately large enough that the `many_headers` scenario still fits.
 pub const MAX_HEADER_LIST_SIZE: u32 = 16 * 1024;
 
 /// Idle timeout for HTTP/2 and HTTP/3 connections.
@@ -52,14 +48,6 @@ pub struct ServerAddrs {
 }
 
 /// Handle to the running servers.
-///
-/// # Shutdown semantics
-///
-/// [`shutdown`](Self::shutdown) only raises a flag that the accept loops check
-/// before each accept. A thread blocked in `accept()` is not interrupted, so
-/// the threads are deliberately *not* joined -- joining would hang until the
-/// next connection arrived, and the interop suite is a short-lived test process
-/// where the threads die with the process anyway.
 pub struct ServerHandles {
     stop: Arc<AtomicBool>,
 }
@@ -74,8 +62,8 @@ impl ServerHandles {
 /// Binds all three listeners on ephemeral ports, reports the addresses, and
 /// starts serving.
 ///
-/// Binding happens before any thread is spawned so that a port conflict is
-/// reported to the caller rather than swallowed by a background thread.
+/// Binding happens before any thread is spawned so that a port conflict can
+/// be reported to the caller.
 pub fn spawn() -> io::Result<(ServerAddrs, ServerHandles)> {
     spawn_on_ports(0, 0, 0)
 }
@@ -90,7 +78,7 @@ pub fn spawn_with_limits(
 }
 
 /// Like [`spawn`], but on explicit ports rather than ephemeral ones. Used by
-/// the `interop-server` binary so a container harness can address the server by
+/// the `interop-server` binary so a container driver can address the server by
 /// a known port.
 pub fn spawn_on_ports(h1: u16, h2: u16, h3: u16) -> io::Result<(ServerAddrs, ServerHandles)> {
     spawn_with_limits_and_ports(MAX_HEADER_LIST_SIZE, IDLE_TIMEOUT, h1, h2, h3)
@@ -124,23 +112,15 @@ pub fn spawn_with_limits_and_ports(
         Arc::clone(&stop),
     )?;
 
-    // HTTP/3 over QUIC. quinn's `Endpoint` spawns tokio tasks, so it can only
-    // be created inside a tokio runtime and it is bound inside the server
-    // thread for the same reason the TCP listeners are. Each connection's
-    // `Http3` future is then driven by its own zincio runtime -- the same split
-    // `examples/h3spec_server.rs` uses.
     let h3 = spawn_h3(h3_port, max_header_list_size, Arc::clone(&stop))?;
 
     Ok((ServerAddrs { h1, h2, h3 }, ServerHandles { stop }))
 }
 
-/// Address every listener binds. `127.0.0.1` would be unreachable from inside
-/// a container.
-const BIND_HOST: &str = "0.0.0.0";
-
-/// Formats a bind address for `port`.
+/// Formats a bind address for `port` (with `0.0.0.0` host, since `127.0.0.1` would
+/// be unreachable from inside a container).
 fn bind_addr(port: u16) -> String {
-    format!("{BIND_HOST}:{port}")
+    format!("0.0.0.0:{port}")
 }
 
 /// How long [`spawn_h1`]/[`spawn_h2`] wait for their thread to report a bound
@@ -149,10 +129,6 @@ fn bind_addr(port: u16) -> String {
 const BIND_REPORT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Starts the HTTP/1.1 listener and returns its bound address.
-///
-/// The listener is created *inside* the server thread because
-/// `zincio::net::TcpListener` is `!Send`; the address travels back over a
-/// channel so the caller still learns the ephemeral port.
 fn spawn_h1(bind: &str, options: Http1Options, stop: Arc<AtomicBool>) -> io::Result<SocketAddr> {
     let (addr_tx, addr_rx) = std::sync::mpsc::channel();
     let bind = bind.to_owned();
@@ -193,8 +169,7 @@ fn spawn_h1(bind: &str, options: Http1Options, stop: Arc<AtomicBool>) -> io::Res
     recv_bound_addr(addr_rx, "h1")
 }
 
-/// Starts the HTTP/2 listener. See [`spawn_h1`] for why the bind happens in the
-/// server thread.
+/// Starts the HTTP/2 listener.
 fn spawn_h2(bind: &str, options: Http2Options, stop: Arc<AtomicBool>) -> io::Result<SocketAddr> {
     let (addr_tx, addr_rx) = std::sync::mpsc::channel();
     let bind = bind.to_owned();
@@ -238,7 +213,8 @@ fn spawn_h2(bind: &str, options: Http2Options, stop: Arc<AtomicBool>) -> io::Res
 /// Starts the HTTP/3 listener and returns its bound address.
 ///
 /// The QUIC endpoint is created inside the server thread because `quinn`
-/// requires an active tokio runtime to spawn its tasks, and `main` has none.
+/// requires an active tokio runtime to spawn its tasks (but main runtime
+/// is zincio)
 fn spawn_h3(
     port: u16,
     max_field_section_size: u32,
@@ -341,7 +317,7 @@ where
     }
 }
 
-/// QUIC accept loop: hands each accepted connection to a dedicated zincio
+/// QUIC accept loop. It hands each accepted connection to a dedicated zincio
 /// runtime on its own thread.
 async fn accept_quic(
     endpoint: quinn::Endpoint,

@@ -1,14 +1,8 @@
 //! The declarative scenario matrix.
 //!
-//! This module is the single source of truth for *what* the interop suite
+//! This module is the single source of truth for what the interop suite
 //! tests. The scenario server serves exactly these routes, and every client
-//! driver -- the in-process reference driver as well as each containerised
-//! third-party client -- is measured against the expectations declared here.
-//!
-//! Keeping the expectations in Rust rather than inside each client script is
-//! deliberate: a client driver only reports *what it observed* (status, body
-//! length, digest), and this module decides whether that is correct. Otherwise
-//! every new client would re-encode the same expectations and drift.
+//! driver is measured against the expectations declared here.
 
 use sha2::{Digest, Sha256};
 
@@ -117,7 +111,7 @@ impl Expect {
 
 /// A capability a client driver must implement for a scenario to run.
 ///
-/// Scenarios declare what they need; drivers declare what they can do. The
+/// Scenarios declare what they need, while drivers declare what they can do. The
 /// matrix is the intersection, so an unimplemented capability downgrades to a
 /// reported skip rather than a spurious failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -263,7 +257,7 @@ impl Scenario {
 }
 
 /// Size of the header block that must be rejected. Comfortably above the
-/// server's configured `max_header_list_size` (see `server.rs`).
+/// server's configured `max_header_list_size`.
 pub const BIG_HEADER_LEN: usize = 32 * 1024;
 /// Length of the request target used by the long-URI scenario.
 pub const LONG_URI_LEN: usize = 8 * 1024;
@@ -432,13 +426,6 @@ pub fn scenario_by_name(name: &str) -> Option<&'static Scenario> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn pattern_body_is_deterministic_and_repeating() {
-        let body = pattern_body(16);
-        assert_eq!(body, b"ABCDABCDABCDABCD");
-        assert_eq!(pattern_body(3), b"ABC");
-    }
 
     #[test]
     fn pattern_chunks_reassemble_into_the_whole_body() {

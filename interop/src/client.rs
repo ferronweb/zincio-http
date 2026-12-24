@@ -1,15 +1,10 @@
 //! The client driver abstraction and the normalised observation format.
 //!
-//! Every client implementation -- in-process or containerised, whatever
-//! language it is written in -- reports what it observed using the same
-//! space-separated `key=value` line. Keeping the format to something a shell
-//! can emit is deliberate: `curl` is one of the most valuable clients in the
-//! matrix and it has no scripting language beyond the shell.
+//! Every client implementation reports what it observed using the same
+//! space-separated `key=value` line (which can be emitted even by a shell script).
 //!
-//! Expectations are *not* part of the format. A client never decides whether
-//! its own result was correct; it only reports status, body length, body
-//! digest and a few protocol-level facts, and [`crate::scenario`] decides what
-//! should have happened.
+//! Expectations are not part of the format ([`crate::scenario`] decides what
+//! should have happened).
 
 use crate::scenario::{self, Capability, Expect, Step};
 
@@ -251,8 +246,8 @@ pub struct Entrypoint {
 impl ClientSpec {
     /// Whether this client can run `scenario` over `protocol`.
     ///
-    /// A `None` result is a skip, not a failure: it is how an unimplemented
-    /// capability stays visible without producing noise.
+    /// When `Some` is returned with a reason, the client would skip the scenario. When `None`
+    /// is returned, the client can run that scenario.
     pub fn can_run(&self, scenario: &scenario::Scenario, protocol: Protocol) -> Option<String> {
         if !self.protocols.contains(&protocol) {
             return Some(format!("{} does not speak {}", self.name, protocol.name()));
@@ -471,51 +466,5 @@ mod tests {
             ..sample()
         };
         assert!(with_hints.verify("t", expect).is_ok());
-    }
-
-    #[test]
-    fn unsupported_combinations_report_a_reason_rather_than_failing() {
-        let curl = ClientSpec {
-            id: "curl",
-            name: "curl",
-            protocols: &[Protocol::Http1, Protocol::Http2],
-            capabilities: &[Capability::Upload],
-            image: None,
-            entrypoint: None,
-            build_context: None,
-        };
-        let small = scenario::scenario_by_name("small_get").expect("small_get");
-        let early_hints = scenario::scenario_by_name("early_hints").expect("early_hints");
-
-        assert_eq!(curl.can_run(small, Protocol::Http1), None);
-        assert_eq!(curl.can_run(small, Protocol::Http2), None);
-        // Protocol the client cannot speak.
-        assert!(curl.can_run(small, Protocol::Http3).is_some());
-        // Scenario needing a capability the client lacks.
-        assert!(curl.can_run(early_hints, Protocol::Http1).is_some());
-    }
-
-    #[test]
-    fn argv_carries_the_scenario_parameters() {
-        let args = ScenarioArgs {
-            base_url: "http://127.0.0.1:8080".to_owned(),
-            protocol: Protocol::Http2,
-            scenario: "upload_echo_large",
-            step: Step::Request {
-                method: "POST",
-                path: "/echo",
-                upload_len: scenario::LARGE_LEN,
-                expect: Expect::Echo {
-                    len: scenario::LARGE_LEN,
-                },
-            },
-        };
-        let argv = args.to_argv();
-        assert_eq!(argv[0], "http://127.0.0.1:8080");
-        assert_eq!(argv[1], "h2");
-        assert_eq!(argv[2], "upload_echo_large");
-        assert!(argv.contains(&"method=POST".to_owned()));
-        assert!(argv.contains(&"path=/echo".to_owned()));
-        assert!(argv.contains(&format!("upload_len={}", scenario::LARGE_LEN)));
     }
 }

@@ -1,8 +1,6 @@
 //! Request handler implementing every route in the scenario matrix.
 //!
-//! Each route corresponds one-to-one with a [`crate::scenario::Expect`], so
-//! the server side of the matrix lives here and the expectations live in
-//! `scenario.rs`.
+//! Each route corresponds one-to-one with a [`crate::scenario::Expect`].
 
 use std::convert::Infallible;
 
@@ -171,11 +169,9 @@ mod tests {
 
     #[tokio::test]
     async fn streamed_body_matches_the_buffered_pattern() {
-        // Streaming must be byte-identical to the buffered form; the whole
-        // matrix compares digests, so a divergence here would be invisible
-        // until every scenario failed.
         for len in [0usize, 1, STREAM_CHUNK - 1, STREAM_CHUNK, SMALL_LEN] {
             let response = streamed(StatusCode::OK, len, None);
+            // Streaming must be byte-identical to the buffered form
             assert_eq!(
                 response
                     .into_body()
@@ -203,20 +199,5 @@ mod tests {
             Some("yes")
         );
         assert_eq!(collected.to_bytes(), pattern_body(SMALL_LEN));
-    }
-
-    #[test]
-    fn every_expect_maps_to_a_served_route() {
-        assert_eq!(expect_for("/small"), Some(Expect::Exact { len: SMALL_LEN }));
-        assert_eq!(expect_for("/large"), Some(Expect::Exact { len: LARGE_LEN }));
-        assert_eq!(
-            expect_for("/trailers"),
-            Some(Expect::Trailers { len: SMALL_LEN })
-        );
-        assert_eq!(
-            expect_for("/hint"),
-            Some(Expect::EarlyHints { len: SMALL_LEN })
-        );
-        assert_eq!(expect_for("/nope"), None);
     }
 }

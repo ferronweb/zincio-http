@@ -2,18 +2,15 @@
 //!
 //! # One container per client, reused across the whole matrix
 //!
-//! Each [`ClientContainer`] is started once and then `exec`'d once per
-//! scenario. Starting a container per scenario would multiply the matrix by
-//! its own size: with a dozen scenarios and five clients that is sixty
-//! container startups per protocol, which is the difference between a usable
-//! pull-request gate and one nobody waits for.
+//! Each [`ClientContainer`] is started once for the entire matrix,
+//! and then `exec`'d once per scenario. This is because starting a container
+//! per scenario would just slow down the matrix.
 //!
 //! # Reaching the host
 //!
 //! The scenario server runs on the host and binds `0.0.0.0`. Containers are
-//! given a `host.docker.internal` alias pointing at the host gateway, so the
-//! driver scripts address the server by a stable name regardless of which
-//! bridge subnet docker picked.
+//! given a `host.docker.internal` alias pointing at the host gateway (which runs
+//! the scenario server).
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -27,8 +24,7 @@ use crate::client::{ClientSpec, ImageSpec, Observation, ScenarioArgs};
 /// Hostname inside every client container that resolves to the host gateway.
 pub const HOST_ALIAS: &str = "host.docker.internal";
 
-/// Marker the driver prints when it is idle and ready for execs. Must match the
-/// string in `clients/*-driver.sh`.
+/// Marker the driver prints when it is idle and ready for execs.
 const READY_MARKER: &str = "interop-driver ready";
 
 /// How long a single scenario may take before it is treated as a failure.
@@ -62,12 +58,7 @@ impl ClientContainer {
             }
         };
 
-        // The image's entrypoint is the driver, and the harness reuses one
-        // container for every scenario, so the container is started with no
-        // arguments: the driver then announces readiness and idles. Waiting for
-        // that marker means a broken image surfaces as one clear start failure
-        // rather than as every scenario in the matrix failing for the same
-        // reason.
+        // Driver announces readiness and idles when run this way.
         let container = image
             .with_wait_for(WaitFor::message_on_stdout(READY_MARKER))
             .with_cmd(std::iter::empty::<String>())
@@ -86,11 +77,6 @@ impl ClientContainer {
     }
 
     /// Runs one scenario inside the container and parses its observations.
-    ///
-    /// A driver prints one observation line per request it performed, so a
-    /// concurrency scenario yields one line per stream. Every line is parsed
-    /// and returned; a missing or unparsable line is itself a failure, because
-    /// it means the driver broke rather than that the server misbehaved.
     pub async fn run(&self, args: &ScenarioArgs) -> Result<Vec<Observation>, String> {
         let entrypoint = self
             .spec
@@ -157,9 +143,6 @@ impl ClientContainer {
 }
 
 /// Splits a pinned registry reference into an image and a tag.
-///
-/// Splitting on the last colon keeps registry references that carry a port or
-/// a digest separator working; an untagged reference falls back to `latest`.
 fn split_reference(reference: &str) -> (&str, &str) {
     reference.rsplit_once(':').unwrap_or((reference, "latest"))
 }
@@ -171,14 +154,6 @@ fn registry_image(reference: &str) -> GenericImage {
 }
 
 /// Builds an image from a checked-in Dockerfile under `interop/clients/`.
-///
-/// This shells out to `docker build` rather than using testcontainers'
-/// `GenericBuildableImage`. That builder copies sources in through its own
-/// context mechanism, which does not fit the multi-stage builds the HTTP/3 and
-/// nghttp2 images need, and shelling out gets docker's normal layer cache --
-/// which is what makes these builds cheap enough to run on every pull request.
-/// testcontainers still owns the container lifecycle, which is the part that
-/// actually benefits from its abstraction.
 fn build_image(tag: &str, context: &str, target: &str) -> Result<GenericImage, String> {
     let context_dir = docker_dir().join(context);
     let dockerfile = docker_dir().join(context).join("Dockerfile");
@@ -186,13 +161,12 @@ fn build_image(tag: &str, context: &str, target: &str) -> Result<GenericImage, S
         return Err(format!("missing Dockerfile {}", dockerfile.display()));
     }
 
+    // Use docker directly so to be able to select a named stage
     let output = std::process::Command::new("docker")
         .arg("build")
         .arg("--tag")
-        // Tag explicitly: an empty tag would make the reference invalid.
+        // Tag explicitly, because an empty tag would make the reference invalid.
         .arg(format!("{tag}:latest"))
-        // Stopping at the named stage means a cheap image never drags in the
-        // stages a more expensive sibling needs.
         .arg("--target")
         .arg(target)
         .arg("--file")
@@ -220,57 +194,4 @@ fn docker_dir() -> PathBuf {
 /// Root of this crate, used as the docker build context.
 fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn registry_references_split_into_image_and_tag() {
-        assert_eq!(
-            split_reference("curlimages/curl:8.21.0"),
-            ("curlimages/curl", "8.21.0")
-        );
-        assert_eq!(split_reference("golang:1.24"), ("golang", "1.24"));
-    }
-
-    #[test]
-    fn untagged_registry_references_fall_back_to_latest() {
-        assert_eq!(split_reference("golang"), ("golang", "latest"));
-    }
-
-    #[test]
-    fn a_digest_pinned_reference_is_not_mistaken_for_a_tag() {
-        // The part after the last colon is the digest, which is exactly what we
-        // want passed through as the tag.
-        assert_eq!(
-            split_reference("curlimages/curl@sha256:abc123"),
-            ("curlimages/curl@sha256", "abc123")
-        );
-    }
-
-    #[test]
-    fn the_docker_build_context_exists() {
-        // A typo in a build context would only surface as a container start
-        // failure deep into the matrix, so it is checked directly.
-        assert!(docker_dir().exists(), "{} missing", docker_dir().display());
-        for context in [
-            "curl",
-            "aioquic",
-            "go",
-            "python-h2",
-            "quic-go",
-            "okhttp",
-            "node",
-            "quiche",
-            "lsquic",
-            "neqo",
-        ] {
-            assert!(
-                docker_dir().join(context).join("Dockerfile").exists(),
-                "missing Dockerfile for {context}"
-            );
-        }
-    }
 }

@@ -1,10 +1,7 @@
 //! The registry of third-party clients in the matrix.
 //!
-//! Declaring capabilities conservatively is deliberate: a scenario needing
-//! something a client genuinely cannot observe should be skipped with a
-//! reason, not failed. Guessing in a client's favour turns a tooling
-//! limitation into a phantom server bug, which is exactly the failure mode this
-//! suite has to avoid.
+//! The client has its capabilities declared conservatively, so a scenario
+//! unsupported by the client is skipped instead of failing.
 
 use crate::client::{ClientSpec, Entrypoint, ImageSpec, Protocol};
 use crate::scenario::Capability;
@@ -21,21 +18,13 @@ const CURL_CAPABILITIES: &[Capability] = &[
     Capability::BigHeader,
     Capability::LongUri,
     Capability::ManyHeaders,
-    // curl opens a connection per invocation, so what this actually verifies
-    // is that the server stays usable after a previous connection has idled
-    // out and been reaped -- not that curl reuses a pooled connection.
+    // Note: curl opens a connection per invocation, so what this actually check
+    // is that the server stays usable after a previous connection has idled out.
     Capability::IdleReuse,
+    // curl cannot surface response trailers nor 1xx informational responses,
+    // and concurrency is not covered since it makes one request per invocation.
 ];
 
-/// curl over HTTP/1.1 and HTTP/2, from the official image plus our driver.
-///
-/// An HTTP/3-capable curl is not registered yet: building one requires a
-/// source build whose CMake configure step is still unresolved. See the
-/// recipe left in `clients/curl/Dockerfile`.
-///
-/// curl is the client that found the 0.4.2 HTTP/3 stream reset, and it is on
-/// every CI runner, so it earns its place twice: as an independent
-/// HPACK/flow-control implementation and as a reproducibility anchor.
 pub static CURL: ClientSpec = ClientSpec {
     id: "curl",
     name: "curl (HTTP/1.1 + HTTP/2)",
@@ -53,11 +42,6 @@ pub static CURL: ClientSpec = ClientSpec {
     build_context: Some("clients/curl"),
 };
 
-/// aioquic over HTTP/3: an independent Python QUIC + QPACK stack.
-///
-/// Unlike curl this client can observe response trailers and 103 Early Hints,
-/// which is why it carries those scenarios. The pip install needs no C
-/// toolchain, so this image builds in under a minute.
 pub static AIOQUIC: ClientSpec = ClientSpec {
     id: "aioquic",
     name: "aioquic (HTTP/3)",
@@ -68,16 +52,9 @@ pub static AIOQUIC: ClientSpec = ClientSpec {
         Capability::RequestTrailers,
         Capability::Concurrency,
         Capability::Abort,
-        // No ExpectContinue, no EarlyHints: aioquic's H3 HEADERS state machine
-        // is INITIAL -> AFTER_HEADERS -> AFTER_TRAILERS with no informational
-        // state, so any second HEADERS block is validated as trailers (which
-        // allow no pseudo-headers) and the connection is torn down with
-        // H3_MESSAGE_ERROR (0x10e, "Pseudo-header ':status' is not valid").
-        // A legal 103-then-200 or 100-then-200 therefore kills the connection.
-        // The server side is RFC 9114 section 4.1 compliant -- the `h3` crate
-        // handles the same exchange correctly -- so this is an aioquic 1.3.0
-        // limitation, and these scenarios stay covered by the in-repo
-        // fixture-client tests.
+        // No ExpectContinue, nor EarlyHints: aioquic's HTTP/3 state machine
+        // limitation, and the scenarios are covered by in-repo fixture-client
+        // tests anyway...
         Capability::BigHeader,
         // No LongUri: aioquic encodes headers through pylsqpack, whose C
         // encoder rejects an 8 KiB header value outright. The scenario stays
@@ -120,12 +97,6 @@ pub static CURL_HTTP3: ClientSpec = ClientSpec {
     build_context: Some("clients/curl"),
 };
 
-/// Go net/http over HTTP/1.1 and h2c, built from a checked-in program.
-///
-/// x/net/http2/hpack is the third independent HPACK encoder in the matrix,
-/// and goroutines make it the second client (with aioquic) that drives real
-/// concurrent streams, so HTTP/2 concurrency is no longer covered by a single
-/// implementation.
 pub static GO: ClientSpec = ClientSpec {
     id: "go",
     name: "Go net/http",
@@ -193,13 +164,6 @@ pub static PYTHON_H2: ClientSpec = ClientSpec {
     build_context: Some("clients/python-h2"),
 };
 
-/// quic-go over HTTP/3: the Go QUIC stack behind Caddy and many CDNs.
-///
-/// Unlike aioquic it observes 103 Early Hints (its httptrace fires) and
-/// trailers, and its QPACK encoder accepts 8 KiB values, so it carries the
-/// full H3 matrix including the 1xx scenarios aioquic cannot run. Two
-/// independent H3 client stacks handling 103 correctly, against one that
-/// cannot, is itself evidence about where that limitation lives.
 pub static QUIC_GO: ClientSpec = ClientSpec {
     id: "quic-go",
     name: "quic-go (HTTP/3)",
@@ -229,13 +193,6 @@ pub static QUIC_GO: ClientSpec = ClientSpec {
     build_context: Some("clients/quic-go"),
 };
 
-/// OkHttp over HTTP/1.1 and h2c: the JVM/Android HTTP stack.
-///
-/// OkHttp only negotiates HTTP/2 over TLS by default, so the driver selects
-/// Protocol.H2_PRIOR_KNOWLEDGE for cleartext URLs. Its HPACK encoder is the
-/// fifth independent one in the matrix. Response trailers are observed
-/// through Response.trailers(); 103 Early Hints are swallowed internally and
-/// therefore not claimed.
 pub static OKHTTP: ClientSpec = ClientSpec {
     id: "okhttp",
     name: "OkHttp (JVM)",
@@ -248,6 +205,7 @@ pub static OKHTTP: ClientSpec = ClientSpec {
         Capability::BigHeader,
         Capability::LongUri,
         Capability::ManyHeaders,
+        // 103 Early Hints are swallowed internally and therefore not claimed.
     ],
     image: Some(ImageSpec::Build {
         tag: "zincio-http-interop-okhttp",
@@ -265,12 +223,6 @@ pub static OKHTTP: ClientSpec = ClientSpec {
     build_context: Some("clients/okhttp"),
 };
 
-/// Node stdlib http2 over h2c: the JavaScript runtime's HTTP/2 stack.
-///
-/// Node connects with h2c prior knowledge for http: URLs, so no TLS setup is
-/// needed. Its HPACK encoder is the sixth independent one in the matrix.
-/// Trailer and 103 observation ride on the standard events; capabilities are
-/// declared from what the driver verifies rather than assumed.
 pub static NODE: ClientSpec = ClientSpec {
     id: "node",
     name: "Node http2",
@@ -278,9 +230,8 @@ pub static NODE: ClientSpec = ClientSpec {
     capabilities: &[
         Capability::Upload,
         // Response trailers arrive via the 'trailers' event and are verified
-        // working. Request trailers are absent on purpose: Node's
-        // ClientHttp2Stream has no addTrailers (server-side only), so they
-        // cannot be sent at all.
+        // working. Node's ClientHttp2Stream has no addTrailers (server-side only),
+        // so they cannot be sent at all.
         Capability::ResponseTrailers,
         Capability::Concurrency,
         Capability::Abort,
@@ -304,15 +255,6 @@ pub static NODE: ClientSpec = ClientSpec {
     build_context: Some("clients/node"),
 };
 
-/// quiche over HTTP/3: Cloudflare's QUIC stack behind its edge and cloudflared.
-///
-/// Its QPACK encoder and congestion control differ meaningfully from quic-go,
-/// aioquic, and quinn, so it is a second full-matrix H3 opinion alongside
-/// quic-go. One quiche-specific detail lives in the driver rather than here:
-/// quiche sends HEADERS atomically, and a fresh connection's congestion window
-/// cannot fit the 32 KiB `big_header_rejected` block, so the driver primes the
-/// window with a sacrificial upload on the same connection first. The scenario
-/// still asserts exactly the refusal it should.
 pub static QUICHE: ClientSpec = ClientSpec {
     id: "quiche",
     name: "quiche (HTTP/3)",
@@ -342,23 +284,14 @@ pub static QUICHE: ClientSpec = ClientSpec {
     build_context: Some("clients/quiche"),
 };
 
-/// lsquic over HTTP/3: LiteSpeed's QUIC stack, built against BoringSSL.
-///
-/// Unlike the other C clients here, lsquic exposes the HTTP/3 stream state
-/// directly (header-set callbacks plus raw stream reads), so it can observe
-/// both directions of trailer propagation and both interim-response kinds.
-/// The full H3 matrix is claimed.
-///
-/// The driver sends request trailers only after flushing the body: lsquic
-/// buffers body and header bytes together until packetization, and a trailer
-/// is encoded as a HEADERS frame at the current payload offset. Without the
-/// flush the DATA frame opened for the body would swallow the trailer block as
-/// payload, which is visible on the wire as an over-long DATA frame.
 pub static LSQUIC: ClientSpec = ClientSpec {
     id: "lsquic",
     name: "lsquic (HTTP/3)",
     protocols: &[Protocol::Http3],
     capabilities: &[
+        // Unlike other C clients tested here, lsquic exposes the HTTP/3 stream state
+        // directly, so it can be used to check both direction of trailer propagation
+        // and both interim-response kinds.
         Capability::Upload,
         Capability::ResponseTrailers,
         Capability::RequestTrailers,
@@ -383,16 +316,6 @@ pub static LSQUIC: ClientSpec = ClientSpec {
     build_context: Some("clients/lsquic"),
 };
 
-/// neqo over HTTP/3: Mozilla's QUIC stack used in Firefox.
-///
-/// Its client is the stable, production-hardened side (the server exists only
-/// to test the client), which is exactly the opinion this matrix wants. Notably
-/// absent: both trailer directions. neqo's client API has no way to send
-/// request trailers, and its source is explicit that received response
-/// trailers are ignored (`TODO implement trailers, for now just ignore them`
-/// in `recv_message.rs`), so claiming either would turn a tooling limitation
-/// into a phantom server bug. The `trailers` scenario therefore stays covered
-/// by aioquic, quic-go, quiche, and lsquic.
 pub static NEQO: ClientSpec = ClientSpec {
     id: "neqo",
     name: "neqo (HTTP/3)",
@@ -407,6 +330,9 @@ pub static NEQO: ClientSpec = ClientSpec {
         Capability::LongUri,
         Capability::ManyHeaders,
         Capability::IdleReuse,
+        // No trailers, since neqo source is explicit that received response
+        // trailers are ignored (`TODO implement trailers, for now just ignore them`
+        // in `recv_message.rs`)
     ],
     image: Some(ImageSpec::Build {
         tag: "zincio-http-interop-neqo",
@@ -436,9 +362,6 @@ pub static ALL_CLIENTS: &[&ClientSpec] = &[
 ];
 
 /// The clients to run, honouring `ZINCIO_INTEROP_CLIENTS`.
-///
-/// Lets a cheap lane run only the fast images while a scheduled lane builds the
-/// expensive ones, without maintaining two lists that could drift.
 pub fn selected() -> Vec<&'static ClientSpec> {
     let Ok(filter) = std::env::var("ZINCIO_INTEROP_CLIENTS") else {
         return ALL_CLIENTS.to_vec();
@@ -513,44 +436,13 @@ mod tests {
         }
     }
 
-    /// Protocols with no containerised client yet.
-    ///
-    /// Listed explicitly rather than merely tolerated, so that *removing* an
-    /// entry is what closes the gap. A protocol that becomes uncovered by
-    /// accident is not in this list and therefore still fails the test.
-    const KNOWN_UNCOVERED_PROTOCOLS: &[Protocol] = &[];
-
     #[test]
-    fn every_protocol_is_covered_or_listed_as_a_known_gap() {
+    fn every_protocol_is_covered() {
         // A client set that quietly stops covering a protocol would let a whole
         // protocol rot without any test noticing.
         for protocol in Protocol::all() {
             let covered = ALL_CLIENTS.iter().any(|c| c.protocols.contains(&protocol));
-            let known_gap = KNOWN_UNCOVERED_PROTOCOLS.contains(&protocol);
-            assert!(
-                covered || known_gap,
-                "no client speaks {}, and it is not listed in \
-                 KNOWN_UNCOVERED_PROTOCOLS",
-                protocol.name()
-            );
-            assert!(
-                !(covered && known_gap),
-                "{} now has a client, so remove it from \
-                 KNOWN_UNCOVERED_PROTOCOLS",
-                protocol.name()
-            );
-        }
-    }
-
-    #[test]
-    fn every_known_uncovered_protocol_really_is_uncovered() {
-        // Otherwise a stale entry would let a future regression hide behind it.
-        for protocol in KNOWN_UNCOVERED_PROTOCOLS {
-            assert!(
-                !ALL_CLIENTS.iter().any(|c| c.protocols.contains(protocol)),
-                "{} is listed as uncovered but has a client",
-                protocol.name()
-            );
+            assert!(covered, "no client speaks {}", protocol.name());
         }
     }
 

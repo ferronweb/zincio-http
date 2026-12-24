@@ -5,12 +5,15 @@ publish = false
 edition = "2021"
 
 [dependencies]
-http = "=1.5.0"
-neqo-common = { git = "https://github.com/mozilla/neqo", tag = "v0.35.0" }
-neqo-http3 = { git = "https://github.com/mozilla/neqo", tag = "v0.35.0" }
-neqo-transport = { git = "https://github.com/mozilla/neqo", tag = "v0.35.0" }
+http = "=1.6.0"
+neqo-common = { git = "https://github.com/mozilla/neqo", tag = "v0.37.0" }
+neqo-http3 = { git = "https://github.com/mozilla/neqo", tag = "v0.37.0" }
+neqo-transport = { git = "https://github.com/mozilla/neqo", tag = "v0.37.0" }
 nss = { package = "nss-rs", git = "https://github.com/mozilla/nss-rs" }
-sha2 = "=0.11.1"
+sha2 = "=0.11.3"
+
+[patch.'https://github.com/mozilla/nss-rs']
+nss = { package = "nss-rs", git = "https://github.com/mozilla/nss-rs?bust_id=42", tag = "0.16.4" } # Had to use "?bust_id=42" as a workaround for same-URL patch error
 
 [[bin]]
 name = "interop-driver"

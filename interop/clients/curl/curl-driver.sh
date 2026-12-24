@@ -7,21 +7,12 @@
 # Prints exactly one observation line on stdout:
 #   status=<u16> len=<n> sha=<hex|-> trailers=<0|1> hints=<0|1> err=<text>
 #
-# The harness (interop/src/client.rs) decides whether the observation is
-# acceptable; this script only reports what curl saw. Expectations must never
-# be duplicated here.
-#
 # curl cannot observe response trailers or 1xx informational responses, so the
 # scenario set is declared accordingly in the client spec. Guessing would turn
 # a tooling limitation into a false server bug.
 
 set -eu
 
-# Readiness probe: the container is considered usable when this prints nothing
-# and exits 0. Keeping it trivial means a driver that cannot even run its own
-# shell is reported as a start failure rather than as a matrix of errors.
-# The HTTP/3 image carries a separately built curl; the HTTP/1+HTTP/2 image uses
-# whatever curl the base image provides.
 CURL_BIN="${CURL_BIN:-curl}"
 
 if [ "${1:-}" = "--selftest" ]; then
@@ -30,11 +21,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	exit 0
 fi
 
-# With no arguments this script is the container's main process.
-#
-# It announces readiness and then idles, because the harness reuses one container
-# for every scenario and execs into it. Also, this way the image entrypoint can
-# stay the driver.
+# With no arguments this script is the container's main process...
 if [ "$#" -eq 0 ]; then
 	echo "interop-driver ready"
 	while true; do
@@ -62,12 +49,12 @@ for kv in "$@"; do
 	upload_len) UPLOAD="$val" ;;
 	count) COUNT="$val" ;;
 	idle_ms) IDLE_MS="$val" ;;
-	*) ;; # Unknown keys are ignored so the harness can add parameters freely.
+	*) ;;
 	esac
 done
 
-# Protocol flags. HTTP/2 is served as h2c (prior knowledge) so no trust anchor
-# is needed; HTTP/3 is QUIC over TLS with a self-signed certificate.
+# HTTP/2 is served as h2c (prior knowledge) so no need for TLS certificate,
+# while HTTP/3 is QUIC over TLS with a self-signed certificate.
 case "$PROTO" in
 h1)
 	PROTO_FLAGS="--http1.1"
@@ -88,8 +75,7 @@ BODY="$(mktemp)"
 ERR="$(mktemp)"
 trap 'rm -f "$BODY" "$ERR"' EXIT
 
-# Emits a body of exactly $1 bytes drawn from the shared ABCD pattern, matching
-# what the server generates and what the harness hashes.
+# Emits a body of exactly $1 bytes drawn from the shared ABCD pattern.
 emit_pattern() {
 	yes ABCD | tr -d '\n' | head -c "$1"
 }
@@ -109,8 +95,7 @@ emit_failure() {
 case "$SCENARIO" in
 abort_midstream)
 	# Read a bounded prefix, then let the pipe close: curl sees EPIPE and
-	# resets the stream mid-response. This is the HTTP/2 analogue of the
-	# "large response abandoned by the user" regression.
+	# resets the stream mid-response.
 	abort_after=65536
 	if "$CURL_BIN" $PROTO_FLAGS -sS --max-time 30 -o /dev/null "$BASE$REQ_PATH" 2>"$ERR" \
 		| head -c "$abort_after" >/dev/null; then
@@ -131,7 +116,7 @@ abort_midstream)
 	;;
 
 many_headers)
-	# Built with `set --` rather than `eval`: eval re-splits every argument,
+	# Built with `set --` rather than `eval`, because eval re-splits every argument,
 	# which corrupts the header values.
 	set -- $PROTO_FLAGS -sS --max-time 30 -o "$BODY" -w '%{http_code} %{size_download}'
 	i=0
@@ -153,7 +138,7 @@ many_headers)
 
 big_header_rejected)
 	# A header block far above the server's max_header_list_size. curl
-	# buffers the response; the request is expected to be refused.
+	# buffers the response, and the request is expected to be refused.
 	big=$(emit_pattern 32768)
 	set +e
 	meta=$("$CURL_BIN" $PROTO_FLAGS -sS --max-time 30 -o "$BODY" \

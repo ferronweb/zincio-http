@@ -5,37 +5,16 @@
 #
 # Build target `http3` speaks all three via a from-source curl against ngtcp2.
 # Slow, so CI builds and caches it separately.
-#
-# Why Dockerfiles we own rather than registry images: `curlimages/curl`
-# hardcodes `ENTRYPOINT ["curl"]`, and testcontainers cannot clear a
-# third-party image's entrypoint. Owning the images is the only way to give the
-# driver a clean entrypoint. It is also the only route to a current HTTP/3 curl:
-# the official image has no HTTP/3, and every HTTP/3-capable curl image on a
-# registry is a stale personal build (`ymuski/curl-http3:8.2.1` dates from 2022).
 
 ARG CURL_IMAGE=curlimages/curl:8.23.0
 
-# No packages are installed here on purpose: `curlimages/curl` runs as a
-# non-root user, so `apk add` cannot run in this stage. Everything the driver
-# needs (curl, sha256sum, awk, printf) is already present; sha256sum and awk come
-# from busybox.
+# `curlimages/curl` runs as a non-root user, so `apk add` cannot run in this stage.
+# Everything the driver needs (curl, sha256sum, awk, printf) is already present,
+# and sha256sum and awk come from busybox.
 FROM ${CURL_IMAGE} AS driver
 COPY --chmod=0755 curl-driver.sh /usr/local/bin/interop-driver
 ENTRYPOINT ["/usr/local/bin/interop-driver"]
 
-# ---------------------------------------------------------------------------
-# HTTP/3-capable curl.
-#
-# Base must be `alpine:edge`, not a release branch: curl only enables HTTP/3
-# when the TLS library exposes the QUIC API, which needs OpenSSL 3.5+.
-# Alpine 3.21 ships 3.3.7 while edge has 3.5.9. Edge is rolling, so CI caches
-# the built image rather than rebuilding per pull request.
-#
-# Alpine does not package `libngtcp2_crypto_ossl` (the OpenSSL backend curl's
-# CMake requires), so ngtcp2 is built from source. nghttp3 comes from Alpine.
-# Clone without `git submodule update`: curl's submodules vendor QUIC libraries
-# for its bundled examples, which this build does not use.
-# ---------------------------------------------------------------------------
 FROM alpine:edge AS ngtcp2-build
 RUN apk add --no-cache \
 	autoconf automake build-base cmake git libtool openssl-dev pkgconf samurai

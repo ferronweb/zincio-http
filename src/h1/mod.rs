@@ -452,20 +452,58 @@ where
             };
 
             // Content-Length header
-            let content_length = request
+            let maybe_content_length = request
                 .headers()
                 .get(header::CONTENT_LENGTH)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.parse::<u64>().ok())
-                .unwrap_or(0);
-            let chunked = request
+                .map(|v| v.to_str().ok().and_then(|v| v.parse::<u64>().ok()))
+                .unwrap_or(Some(0));
+            let maybe_chunked = request
                 .headers()
                 .get(header::TRANSFER_ENCODING)
-                .and_then(|v| v.to_str().ok())
-                .is_some_and(|v| {
-                    v.split(',')
-                        .any(|v| v.trim().eq_ignore_ascii_case("chunked"))
+                .map(|v| v.to_str().ok())
+                .map_or(Some(false), |v| {
+                    v.map(|v| {
+                        v.split(',')
+                            .any(|v| v.trim().eq_ignore_ascii_case("chunked"))
+                    })
                 });
+            let (Some(content_length), Some(chunked)) = (maybe_content_length, maybe_chunked)
+            else {
+                // RFC 9112 would lead to rejection of malformed Content-Length and Transfer-Encoding
+                if let Ok(mut response) = error_fn(http::StatusCode::BAD_REQUEST).await {
+                    response
+                        .headers_mut()
+                        .insert(header::CONNECTION, HeaderValue::from_static("close"));
+
+                    let _ = self
+                        .write_response(response, Version::HTTP_11, false, false, &mut zerocopy)
+                        .await;
+                }
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "malformed content length or transfer encoding",
+                ));
+            };
+            if chunked {
+                if content_length != 0 {
+                    // CL/TE ambiguity (although Content-Length: 0 with Transfer-Encoding is tolerated
+                    // for some old buggy HTTP/1.x clients)
+                    if let Ok(mut response) = error_fn(http::StatusCode::BAD_REQUEST).await {
+                        response
+                            .headers_mut()
+                            .insert(header::CONNECTION, HeaderValue::from_static("close"));
+
+                        let _ = self
+                            .write_response(response, Version::HTTP_11, false, false, &mut zerocopy)
+                            .await;
+                    }
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "CL/TE ambiguity",
+                    ));
+                }
+                request.headers_mut().remove(header::CONTENT_LENGTH); // prevent ambiguity from being passed on into server
+            }
             let has_trailers = request
                 .headers()
                 .get(header::TRAILER)

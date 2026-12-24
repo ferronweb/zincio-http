@@ -611,25 +611,6 @@ async fn test_early_hints_before_final_response() {
 }
 
 #[tokio::test]
-async fn test_chunked_overrides_content_length() {
-    on_local(async {
-        let (response, result) = round_trip(
-            |req| async {
-                let body = req.into_body().collect().await.unwrap().to_bytes();
-                assert_eq!(&*body, b"Hello, World!");
-                Ok::<_, http::Error>(http::Response::new(Full::new(Bytes::new())))
-            },
-            b"POST / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 13\r\nTransfer-Encoding: chunked\r\n\r\nD\r\nHello, World!\r\n0\r\n\r\n",
-        )
-        .await;
-
-        assert!(response.starts_with(b"HTTP/1.1 200 OK\r\n"));
-        result.unwrap();
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn test_chunked_encoding_very_large() {
     on_local(async {
         let (client_io, server_task) = start(

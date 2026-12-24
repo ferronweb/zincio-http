@@ -14,6 +14,7 @@ mod server {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()])
             .expect("self-signed certificate");
         let cert_der: quinn::rustls::pki_types::CertificateDer<'static> = cert.cert.into();
+        #[allow(deprecated)]
         let mut tls = quinn::rustls::ServerConfig::builder()
             .with_no_client_auth()
             .with_single_cert(

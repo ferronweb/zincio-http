@@ -1,9 +1,3 @@
-//! HTTP/3 connection settings (RFC 9114 Section 7.2.4).
-//!
-//! Each endpoint advertises its limits in SETTINGS; this module splits those
-//! into our [`LocalSettings`] and the peer's [`PeerSettings`]. Frame-level
-//! validation belongs to the frame codec.
-
 use crate::h3::frame::{
     Settings as FrameSettings, SETTINGS_ENABLE_CONNECT_PROTOCOL, SETTINGS_MAX_FIELD_SECTION_SIZE,
     SETTINGS_QPACK_BLOCKED_STREAMS, SETTINGS_QPACK_MAX_TABLE_CAPACITY,

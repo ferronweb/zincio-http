@@ -1,9 +1,4 @@
-//! QPACK encoder (RFC 9204 Sections 4.3 and 4.5).
-//!
-//! The encoder owns the dynamic table, emits encoder-stream instructions for
-//! table mutations, and encodes field sections against the decoder's
-//! acknowledgements. Inserts only evict entries the decoder no longer needs.
-#![expect(dead_code)]
+//! QPACK encoder implementation (RFC 9204 Sections 4.3 and 4.5).
 
 use std::collections::VecDeque;
 
@@ -16,21 +11,26 @@ use crate::hpack::{huffman, integer};
 /// `001` + 5-bit capacity: Set Dynamic Table Capacity (RFC 9204 4.3.1).
 const SET_CAPACITY: u8 = 0b0010_0000;
 /// `1 T` + 6-bit name index: Insert with Name Reference (RFC 9204 4.3.2).
+#[allow(dead_code)]
 const INSERT_WITH_NAME_REF: u8 = 0b1000_0000;
 /// `01` + H + 5-bit name length: Insert with Literal Name (RFC 9204 4.3.3).
 const INSERT_WITH_LITERAL_NAME: u8 = 0b0100_0000;
 /// `000` + 5-bit relative index: Duplicate (RFC 9204 4.3.4).
+#[allow(dead_code)]
 const DUPLICATE: u8 = 0b0000_0000;
 
 /// `1` + 7-bit stream ID: Section Acknowledgment (RFC 9204 4.4.1).
+#[allow(dead_code)]
 const SECTION_ACK: u8 = 0x80;
 /// `01` + 6-bit stream ID: Stream Cancellation (RFC 9204 4.4.2).
+#[allow(dead_code)]
 const STREAM_CANCELLATION: u8 = 0x40;
 /// `00` + 6-bit increment: Insert Count Increment (RFC 9204 4.4.3).
+#[allow(dead_code)]
 const INSERT_COUNT_INCREMENT: u8 = 0x00;
 
-/// Largest possible decoder-stream instruction: a 6-bit prefix plus nine
-/// continuation octets carrying a 62-bit integer (RFC 9204 Section 4.1.1).
+/// Largest possible decoder-stream instruction (a 6-bit prefix plus nine
+/// continuation octets carrying a 62-bit integer, see RFC 9204 Section 4.1.1).
 const MAX_DECODER_STREAM_INSTRUCTION: usize = 10;
 
 /// `1 T` + 6-bit index: Indexed Field Line (RFC 9204 4.5.2).
@@ -61,7 +61,7 @@ pub struct EncodedSection {
     pub encoder_stream: Bytes,
 }
 
-/// QPACK encoder: dynamic table owner and field section encoder.
+/// QPACK encoder (which also encodeds field sections).
 #[derive(Debug)]
 pub struct Encoder {
     dynamic: DynamicTable,
@@ -87,23 +87,7 @@ pub struct Encoder {
 impl Encoder {
     /// Creates an encoder for a decoder advertising `max_capacity`.
     #[inline]
-    pub fn new(max_capacity: u64, huffman: bool) -> Self {
-        Self {
-            dynamic: DynamicTable::new(0),
-            max_capacity,
-            max_blocked: u64::MAX,
-            blocked_by_stream: rustc_hash::FxHashMap::default(),
-            huffman,
-            known_received: 0,
-            pending_refs: VecDeque::new(),
-            cached_min_pending: u64::MAX,
-            decoder_stream_pending: Vec::new(),
-        }
-    }
-
-    /// Creates an encoder that also respects the peer's blocked-stream limit.
-    #[inline]
-    pub fn with_max_blocked(max_capacity: u64, max_blocked: u64, huffman: bool) -> Self {
+    pub fn new(max_capacity: u64, max_blocked: u64, huffman: bool) -> Self {
         Self {
             dynamic: DynamicTable::new(0),
             max_capacity,
@@ -118,6 +102,7 @@ impl Encoder {
     }
 
     /// The maximum dynamic table capacity permitted by the decoder.
+    #[cfg(any(test, feature = "unstable-internals"))]
     #[inline]
     pub fn max_capacity(&self) -> u64 {
         self.max_capacity
@@ -129,21 +114,12 @@ impl Encoder {
         self.known_received.min(self.cached_min_pending)
     }
 
-    #[inline]
-    fn recompute_min_pending(&mut self) {
-        self.cached_min_pending = self
-            .pending_refs
-            .iter()
-            .map(|(_, min_ref)| *min_ref)
-            .min()
-            .unwrap_or(u64::MAX);
-    }
-
     /// Encodes a field section into its wire block plus any encoder-stream
     /// instructions.
     ///
     /// The dynamic table is used only when the decoder allows at least one
     /// entry (RFC 9204 Section 3.2.3).
+    #[cfg(any(test, feature = "unstable-internals"))]
     #[inline]
     pub fn encode_section(&mut self, stream_id: u64, headers: &[(Bytes, Bytes)]) -> EncodedSection {
         self.encode_section_with_base(stream_id, headers, self.dynamic.inserted())
@@ -161,13 +137,6 @@ impl Encoder {
         headers: &[(Bytes, Bytes)],
     ) -> EncodedSection {
         self.encode_section_with_base(stream_id, headers, self.known_received)
-    }
-
-    /// The insert count a decoder must have reached to process the most
-    /// recently encoded section.
-    #[inline]
-    pub(crate) fn required_insert_count(&self) -> u64 {
-        self.dynamic.inserted()
     }
 
     #[inline]
@@ -431,6 +400,7 @@ impl Encoder {
     }
 
     /// Encodes an Insert with Literal Name and mirrors it locally.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn insert_literal(&mut self, name: &[u8], value: &[u8]) -> Option<Bytes> {
         let size = DynamicTable::entry_size(name, value);
@@ -451,6 +421,7 @@ impl Encoder {
     }
 
     /// Encodes an Insert with Name Reference and mirrors it locally.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn insert_with_name_ref(&mut self, name: &[u8], value: &[u8]) -> Option<Bytes> {
         let size = DynamicTable::entry_size(name, value);
@@ -483,6 +454,7 @@ impl Encoder {
     }
 
     /// Duplicates the entry at the given relative index and mirrors it.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn duplicate(&mut self, relative: u64) -> Option<Bytes> {
         if relative >= self.dynamic.len() as u64 {
@@ -490,22 +462,21 @@ impl Encoder {
         }
         // The relative index is the deque position: 0 is the most recently
         // inserted entry.
-        let (name, value) = self.dynamic.entry_at(relative)?;
-        let size = DynamicTable::entry_size(name, value);
+        let (name, value) = self.dynamic.entry_bytes_at(relative)?;
+        let size = DynamicTable::entry_size(&name, &value);
         if size > self.dynamic.capacity() || self.insert_would_evict_needed(size) {
             return None;
         }
         let mut out = Vec::new();
         integer::encode(&mut out, relative, 5, DUPLICATE);
-        let res = self
-            .dynamic
-            .insert(Bytes::copy_from_slice(name), Bytes::copy_from_slice(value));
+        let res = self.dynamic.insert(name, value);
         debug_assert!(res.is_ok(), "duplicate: entry passed the size check");
         res.ok()?;
         Some(Bytes::from(out))
     }
 
     /// Sets the dynamic table capacity, evicting as needed.
+    #[cfg(any(test, feature = "unstable-internals"))]
     #[inline]
     pub fn set_capacity(&mut self, capacity: u64) -> Option<Bytes> {
         if capacity > self.max_capacity || capacity == self.dynamic.capacity() {
@@ -527,6 +498,7 @@ impl Encoder {
 
     /// Whether inserting `size` bytes would evict an entry still needed by
     /// the decoder (RFC 9204 Section 2.1.1).
+    #[cfg(test)]
     #[inline]
     fn insert_would_evict_needed(&self, size: u64) -> bool {
         self.dynamic.inserted() - self.dynamic.len() as u64 + self.dynamic.would_evict(size)
@@ -534,9 +506,6 @@ impl Encoder {
     }
 
     /// Processes decoder-stream instructions.
-    ///
-    /// Only invalid Insert Count Increments are protocol errors; stray
-    /// acknowledgements and cancellations are benign (RFC 9204 Section 4.4).
     #[inline]
     pub fn feed_decoder_stream(&mut self, buf: &[u8]) -> Result<(), QpackError> {
         self.decoder_stream_pending.extend_from_slice(buf);
@@ -611,13 +580,11 @@ impl Encoder {
             consumed += len;
         }
         self.decoder_stream_pending.drain(..consumed);
-        // Only a truncated trailing instruction can remain. A prefixed
-        // integer is at most 10 octets, so a longer remainder is an
-        // instruction whose continuation bytes never terminate; reject it
-        // rather than buffer unbounded input (RFC 9204 Section 4.1.1).
+
         if self.decoder_stream_pending.len() > MAX_DECODER_STREAM_INSTRUCTION {
             return Err(QpackError::DecoderStream);
         }
+
         Ok(())
     }
 }

@@ -1,8 +1,3 @@
-//! Native HTTP/3 server (RFC 9114) over the [`transport`] abstraction.
-//!
-//! A connection task owns the control plane and accepts request streams,
-//! each handled by its own task over the shared QPACK codecs ([`stream::SharedCodecs`]).
-
 mod control;
 mod date;
 mod error;

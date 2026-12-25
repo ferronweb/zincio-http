@@ -1,9 +1,4 @@
 //! QPACK dynamic table (RFC 9204 Section 3.2).
-//!
-//! A FIFO table shared by the encoder and decoder. Entries are inserted at
-//! the front and evicted oldest-first; an entry costs name + value + 32
-//! bytes (Section 3.2.1). Absolute indices are stable, while relative and
-//! post-base indices are resolved by callers.
 
 use std::collections::VecDeque;
 
@@ -199,6 +194,7 @@ impl DynamicTable {
     }
 
     /// Finds the most recently inserted entry whose name matches.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn find_name(&self, name: &[u8]) -> Option<u64> {
         if self.maintain_maps && self.entries.len() > HYBRID_THRESHOLD {
@@ -229,15 +225,6 @@ impl DynamicTable {
             self.name.insert(name, abs);
         }
         Ok(())
-    }
-
-    /// Returns the (name, value) pair at deque position `i` (0 = most
-    /// recently inserted).
-    #[inline]
-    pub(crate) fn entry_at(&self, i: u64) -> Option<(&[u8], &[u8])> {
-        let i = usize::try_from(i).ok()?;
-        let (name, value) = self.entries.get(i)?;
-        Some((name.as_ref(), value.as_ref()))
     }
 
     /// Clones the refcounted bytes at a deque position.

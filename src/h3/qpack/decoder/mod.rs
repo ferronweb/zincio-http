@@ -1,9 +1,4 @@
-//! QPACK decoder (RFC 9204 Sections 2.2, 4.3 and 4.5).
-//!
-//! The decoder mirrors the dynamic table from the peer's encoder stream,
-//! decodes field sections (buffering blocked ones until their required
-//! insertions arrive), and emits the decoder-stream acknowledgements and
-//! cancellations described by RFC 9204 Section 4.4.
+//! QPACK decoder implementation (RFC 9204 Sections 2.2, 4.3 and 4.5).
 
 use std::collections::VecDeque;
 
@@ -84,7 +79,7 @@ struct BlockedSection {
     since: u64,
 }
 
-/// QPACK decoder: dynamic table mirror and field section decoder.
+/// QPACK decoder (mirrors dynamic table and decodes field sections too).
 #[derive(Debug)]
 pub struct Decoder {
     dynamic: DynamicTable,
@@ -269,13 +264,11 @@ impl Decoder {
             consumed += len;
         }
         self.decoder_stream_pending.drain(..consumed);
-        // Only a truncated trailing instruction can remain. A prefixed
-        // integer is at most 10 octets, so a longer remainder is an
-        // instruction whose continuation bytes never terminate; reject it
-        // rather than buffer unbounded input (RFC 9204 Section 4.1.1).
+
         if self.decoder_stream_pending.len() > MAX_DECODER_STREAM_INSTRUCTION {
             return Err(QpackError::DecoderStream);
         }
+
         Ok(())
     }
 
@@ -343,10 +336,9 @@ impl Decoder {
         Ok(sections)
     }
 
-    /// Parses a single *complete* encoder-stream instruction (RFC 9204
-    /// Section 4.3) from `instr` and materializes its dynamic-table update.
-    /// `feed_encoder_stream` guarantees `instr` holds a full instruction, so
-    /// the parses below cannot run out of bytes.
+    /// Parses a single complete encoder stream instruction (RFC 9204
+    /// Section 4.3) from `instr` and performs dynamic table update (if it is
+    /// specified in the instruction).
     #[inline]
     fn parse_encoder_instruction(&mut self, instr: &[u8]) -> Result<(), QpackError> {
         let mut off = 0;
@@ -587,10 +579,9 @@ impl Decoder {
                 let value = self.read_value_string(buf, &mut off).map_err(dec_failed)?;
                 (name, value)
             };
-            // Account the field before retaining it: the budget bounds the
-            // memory a single field section can cost, so a section that does
-            // not fit is rejected while it is decoded rather than after it
-            // has been materialized (RFC 9114 Section 4.2.2).
+
+            // Account the field before retaining it, so to be able to reject a
+            // too-large section before it would be decoded.
             size = size.saturating_add(name.len() + value.len() + FIELD_OVERHEAD);
             if budget.is_some_and(|limit| size > limit) {
                 return Err(QpackError::DecompressionFailed);
@@ -653,9 +644,10 @@ impl Decoder {
     }
 
     /// Reads an N-bit-prefix string literal (RFC 9204 Section 4.1.2) at
-    /// `off`, advancing `off` past it. `header` is an already-consumed octet
-    /// carrying the Huffman bit (its `prefix_bits - 1` bit) and the length
-    /// prefix; for name strings it is the field line's or instruction's
+    /// `off`, advancing `off` past it.
+    ///
+    /// `header` is an already-consumed octet carrying the Huffman bit (its `prefix_bits - 1` bit)
+    /// and the length prefix. For name strings, `header` is the field line's or instruction's
     /// first octet, which pairs with the name length prefix.
     #[inline]
     fn read_string(

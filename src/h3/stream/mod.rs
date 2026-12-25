@@ -1,8 +1,4 @@
 //! HTTP/3 request stream handling (RFC 9114 Sections 4.1, 4.2 and 6.1).
-//!
-//! [`RequestStream`] wraps a bidirectional QUIC stream, decodes request and
-//! response field sections with the shared QPACK codecs, and enforces the
-//! required frame order. All methods are polling-based.
 
 use std::collections::VecDeque;
 use std::sync::Arc;

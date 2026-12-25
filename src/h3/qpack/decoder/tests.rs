@@ -16,10 +16,9 @@ fn hex(bytes: &[u8]) -> String {
 
 #[test]
 fn vector_b1_static_name_ref() {
-    // RFC 9204 B.1, decoded: literal field line with a static name
-    // reference. The decoder advertised capacity 0, so the dynamic table
-    // is unused and nothing is acknowledged.
-    let mut dec = Decoder::new(0, 8);
+    // From RFC 9204 B.1, decoded: (literal field line with a static name
+    // reference).
+    let mut dec = Decoder::new(0, 8); // don't use dynamic table via SETTINGS_QPACK_MAX_TABLE_CAPACITY
     let headers = dec
         .decode_block(b"\x00\x00\x51\x0b/index.html", 0, 0)
         .unwrap();
@@ -31,9 +30,8 @@ fn vector_b1_static_name_ref() {
 #[test]
 fn chromium_style_capacity_round_trip() {
     // Chromium advertises SETTINGS_QPACK_MAX_TABLE_CAPACITY 65536 and
-    // blocked streams 100; the server's encoder is then capped at the
-    // peer's value (inheritcapacity 65536, Huffman on, as in production).
-    let mut enc = Encoder::new(65536, true);
+    // blocked streams 100
+    let mut enc = Encoder::new(65536, u64::MAX, true);
     let mut dec = Decoder::new(65536, 100);
 
     let response = [
@@ -66,9 +64,8 @@ fn chromium_style_capacity_round_trip() {
 
 #[test]
 fn vector_b2_round_trip() {
-    // RFC 9204 B.2: Set Capacity 220, two inserts, then a section
-    // referencing them post-Base (Required Insert Count 2, Sign 1).
-    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, false);
+    // RFC 9204 B.2 (Required Insert Count 2, Sign 1).
+    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, u64::MAX, false);
     let mut es = Vec::new();
     es.extend_from_slice(&enc.set_capacity(220).unwrap());
     es.extend_from_slice(
@@ -100,8 +97,8 @@ fn vector_b2_round_trip() {
 
 #[test]
 fn vector_b4_round_trip() {
-    // RFC 9204 B.4: relative index after a duplicate.
-    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, false);
+    // RFC 9204 B.4 (relative index after a duplicate).
+    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, u64::MAX, false);
     let mut es = Vec::new();
     es.extend_from_slice(&enc.set_capacity(220).unwrap());
     es.extend_from_slice(
@@ -134,7 +131,7 @@ fn vector_b4_round_trip() {
 #[test]
 fn relative_ref_round_trip() {
     // Entries inserted beforehand are referenced with a relative index.
-    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, false);
+    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, u64::MAX, false);
     let mut es = Vec::new();
     es.extend_from_slice(&enc.set_capacity(220).unwrap());
     es.extend_from_slice(&enc.insert_with_name_ref(b":path", b"/sample/path").unwrap());
@@ -151,9 +148,7 @@ fn relative_ref_round_trip() {
 
 #[test]
 fn huffman_round_trip() {
-    // Huffman-encoded strings on both the encoder stream and in field
-    // lines decode back to the original values.
-    let mut enc = Encoder::new(220, true);
+    let mut enc = Encoder::new(220, u64::MAX, true);
     let mut es = Vec::new();
     es.extend_from_slice(&enc.set_capacity(220).unwrap());
     es.extend_from_slice(&enc.insert_with_name_ref(b":path", b"/sample/path").unwrap());
@@ -176,9 +171,8 @@ fn huffman_round_trip() {
 #[test]
 fn fresh_name_inserted_then_referenced() {
     // The encoder inserts a new name mid-section and references it
-    // post-Base; the decoder must materialize it from the encoder stream
-    // that accompanies the block.
-    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, false);
+    // post-Base, so the decoder must materialize it from the relevant encoder stream.
+    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, u64::MAX, false);
     let out = enc.encode_section(0, &[hdr("custom-key", "custom-value")]);
 
     let mut dec = Decoder::new(220, 8);
@@ -198,7 +192,7 @@ fn fresh_name_inserted_then_referenced() {
 fn blocked_then_unblocked() {
     // The decoder receives a section before the encoder stream data that
     // unblocks it; the section is buffered and returned by the feed.
-    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, false);
+    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, u64::MAX, false);
     let mut es = Vec::new();
     es.extend_from_slice(&enc.set_capacity(220).unwrap());
     es.extend_from_slice(&enc.insert_literal(b"custom-key", b"custom-value").unwrap());
@@ -216,15 +210,14 @@ fn blocked_then_unblocked() {
     assert_eq!(sections[0].stream_id, 7);
     assert_eq!(sections[0].headers, vec![hdr("custom-key", "custom-value")]);
     assert_eq!(dec.pending_blocked(), 0);
-    // Section Acknowledgment for stream 7; the increment is subsumed by
-    // the acknowledgment (Known Received Count reaches the count).
+    // Section Acknowledgment for stream 7
     assert_eq!(hex(&dec.take_decoder_stream()), "87");
     assert_eq!(dec.known_received(), 1);
 }
 
 #[test]
 fn blocked_stream_limit() {
-    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, false);
+    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, u64::MAX, false);
     let mut es = Vec::new();
     es.extend_from_slice(&enc.set_capacity(220).unwrap());
     es.extend_from_slice(&enc.insert_literal(b"custom-key", b"custom-value").unwrap());
@@ -246,9 +239,8 @@ fn blocked_stream_limit() {
 #[test]
 fn same_stream_sections_stay_ordered() {
     // A second section on a blocked stream is queued behind the first,
-    // even when it could be decoded already; both are returned in order
-    // by the feed.
-    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, false);
+    // even when it could be decoded already...
+    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, u64::MAX, false);
     let mut es = Vec::new();
     es.extend_from_slice(&enc.set_capacity(220).unwrap());
     es.extend_from_slice(
@@ -306,7 +298,7 @@ fn literals_with_literal_name() {
 fn post_base_literal_name_ref() {
     // Literal Field Line with Post-Base Name Reference (4.5.5): Base 0,
     // post-Base index 0, literal value.
-    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, false);
+    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, u64::MAX, false);
     let mut es = Vec::new();
     es.extend_from_slice(&enc.set_capacity(220).unwrap());
     es.extend_from_slice(&enc.insert_literal(b"foo", b"bar").unwrap());
@@ -327,10 +319,7 @@ fn empty_section() {
 #[test]
 fn field_section_size_capped() {
     // A field section whose decoded size alone exceeds the advertised
-    // SETTINGS_MAX_FIELD_SECTION_SIZE is a decompression failure (RFC
-    // 9204 Section 4.5). The cap counts the decoded names and values plus
-    // the 32-byte per-field overhead of RFC 9114 Section 4.2.2, not the
-    // encoded block.
+    // SETTINGS_MAX_FIELD_SECTION_SIZE is invalid (RFC 9204 Section 4.5).
     let mut dec = Decoder::new(220, 8);
     // Name "x" (1) + value of 9 octets + 32 overhead: exactly the cap.
     dec.set_max_field_section_size(42);
@@ -351,7 +340,7 @@ fn field_section_size_capped() {
 
 #[test]
 fn field_section_size_charges_the_per_field_overhead() {
-    // RFC 9114 Section 4.2.2: a field list's size is the sum of its
+    // From RFC 9114 Section 4.2.2: a field list's size is the sum of its
     // fields' name and value lengths "plus an overhead of 32 bytes for
     // each field". Without the overhead, a section of many tiny fields
     // would stay "within" the limit no matter how many it carried.
@@ -380,9 +369,6 @@ fn field_section_size_charges_the_per_field_overhead() {
 
 #[test]
 fn zero_length_fields_still_charge_the_budget() {
-    // A field line with an empty name and an empty value carries no octets
-    // of its own; the per-field overhead is what keeps a section of them
-    // from bypassing the limit entirely.
     let mut dec = Decoder::new(220, 8);
     dec.set_max_field_section_size(96);
     let mut block = vec![0x00, 0x00];
@@ -408,9 +394,6 @@ fn zero_length_fields_still_charge_the_budget() {
 
 #[test]
 fn field_count_is_capped_even_without_a_size_limit() {
-    // The number of fields a section may carry is bounded independently of
-    // the field-section size limit: with the limit disabled, a section of
-    // empty fields would otherwise cost nothing and hold everything.
     let mut dec = Decoder::new(220, 8);
     dec.set_max_field_section_size(usize::MAX);
     let mut block = vec![0x00, 0x00];
@@ -436,10 +419,6 @@ fn field_count_is_capped_even_without_a_size_limit() {
 
 #[test]
 fn field_section_size_budget_is_per_stream() {
-    // The SETTINGS_MAX_FIELD_SECTION_SIZE budget accumulates across a
-    // stream's field sections (request headers and trailers), like
-    // SETTINGS_MAX_HEADER_LIST_SIZE does for HTTP/2, rather than
-    // capping each section on its own.
     let mut dec = Decoder::new(220, 8);
     // :method GET (10 + 32) + :authority (10 + 32): exactly the budget.
     dec.set_max_field_section_size(84);
@@ -480,10 +459,7 @@ fn stream_finished_releases_budget() {
 
 #[test]
 fn blocked_section_size_capped_on_unblock() {
-    // The cap is enforced when the section is decoded, so a section
-    // buffered as blocked is rejected by the feed once the encoder
-    // stream unblocks it.
-    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, false);
+    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, u64::MAX, false);
     let mut es = Vec::new();
     es.extend_from_slice(&enc.set_capacity(220).unwrap());
     es.extend_from_slice(&enc.insert_literal(b"custom-key", b"custom-value").unwrap());
@@ -504,9 +480,7 @@ fn blocked_section_size_capped_on_unblock() {
 
 #[test]
 fn blocked_section_charges_the_stream_budget() {
-    // A section unblocked later charges the stream's budget: it can
-    // push a stream that already used part of its budget over the cap.
-    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, false);
+    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, u64::MAX, false);
     let mut es = Vec::new();
     es.extend_from_slice(&enc.set_capacity(220).unwrap());
     es.extend_from_slice(&enc.insert_literal(b"custom-key", b"custom-value").unwrap());
@@ -539,7 +513,7 @@ fn blocked_section_charges_the_stream_budget() {
 fn ric_wrap_round_trip() {
     // 15 inserts at capacity 220 wrap the 8-bit Required Insert Count
     // (2 * MaxEntries = 12): entry 15 encodes as (15 mod 12) + 1 = 4.
-    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, false);
+    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, u64::MAX, false);
     let mut es: Vec<Vec<u8>> = Vec::new();
     es.push(enc.set_capacity(220).unwrap().to_vec());
     for i in 0..15 {
@@ -574,7 +548,7 @@ fn ric_wrap_round_trip() {
 #[test]
 fn increment_coalesced() {
     // Insert Count Increments cover exactly the new entries per batch.
-    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, false);
+    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, u64::MAX, false);
     let mut set = Vec::new();
     set.extend_from_slice(&enc.set_capacity(220).unwrap());
     let a = enc.insert_literal(b"a", b"a").unwrap();
@@ -595,13 +569,8 @@ fn increment_coalesced() {
 #[test]
 fn eviction_into_unacknowledged_rejected() {
     // Evicting an entry with an absolute index at or above the Known
-    // Received Count is an encoder stream error (RFC 9204 Section 2.1.1).
-    // The encoder refuses to emit such an insert, so this feeds a
-    // hostile peer's bytes directly.
+    // Received Count is invalid (RFC 9204 Section 2.1.1).
     let mut dec = Decoder::new(88, 8);
-    // Set Dynamic Table Capacity 88, insert (a,a) and (b,b) — the table
-    // holds two 34-byte entries — then insert (c,c), which evicts the
-    // never-acknowledged first entry.
     let es = [
         0x3f, 0x39, // Set Dynamic Table Capacity 88
         0x41, b'a', 0x01, b'a', // Insert with Literal Name (a,a)
@@ -629,8 +598,7 @@ fn decoder_stream_section_instructions_are_accepted() {
 
 #[test]
 fn decoder_stream_batch_larger_than_one_instruction_is_accepted() {
-    // A decoder-stream chunk may hold many complete instructions; the
-    // validation buffer bound is per instruction, not per chunk.
+    // A decoder-stream chunk may hold many complete instructions
     let mut dec = Decoder::new(0, 8);
     let mut batch = Vec::new();
     for stream_id in (0..=316u64).step_by(4) {
@@ -700,9 +668,7 @@ fn duplicate_out_of_range() {
 #[test]
 fn encoder_stream_refs_evicted_entry() {
     // Insert with Name Reference to an entry evicted by a capacity
-    // reduction is an encoder stream error (RFC 9204 Section 3.2.2).
-    // The encoder refuses to emit such an insert, so this feeds a
-    // hostile peer's bytes directly.
+    // reduction is invalid (RFC 9204 Section 3.2.2).
     let mut dec = Decoder::new(220, 8);
     // Set Dynamic Table Capacity 220, insert (a,a), (b,b), (c,c), then
     // reduce the capacity to 34 so only c survives.
@@ -755,7 +721,7 @@ fn relative_index_out_of_range() {
 #[test]
 fn post_base_beyond_table() {
     // One insert received, but the section references post-Base index 5.
-    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, false);
+    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, u64::MAX, false);
     let mut es = Vec::new();
     es.extend_from_slice(&enc.set_capacity(220).unwrap());
     es.extend_from_slice(&enc.insert_literal(b"a", b"a").unwrap());
@@ -772,7 +738,7 @@ fn ric_mismatch_rejected() {
     // Announce a Required Insert Count of 2 for a section that references
     // only one entry (RFC 9204 Section 2.1.2: RIC is one larger than the
     // largest referenced absolute index).
-    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, false);
+    let mut enc = crate::h3::qpack::encoder::Encoder::new(220, u64::MAX, false);
     let mut es = Vec::new();
     es.extend_from_slice(&enc.set_capacity(220).unwrap());
     es.extend_from_slice(&enc.insert_literal(b"a", b"a").unwrap());
@@ -793,16 +759,12 @@ fn ric_mismatch_rejected() {
 
 #[test]
 fn truncated_inputs_do_not_panic() {
-    // A string literal that promises more bytes than the chunk holds:
-    // with streaming parsing the truncated chunk is buffered (a chunk
-    // boundary is not a stream error), not an immediate error. It must
-    // not panic.
+    // A string literal that promises more bytes than the chunk holds (truncated)...
     let mut dec = Decoder::new(220, 8);
     assert!(dec.feed_encoder_stream(b"\x4aab").is_ok());
 
     // A complete instruction that references a missing dynamic entry still
-    // errors once fully received (Insert with Name Reference, dynamic
-    // relative index 0, against an empty table — RFC 9204 4.3.2).
+    // errors once fully received (RFC 9204 4.3.2).
     let mut dec2 = Decoder::new(220, 8);
     assert_eq!(
         dec2.feed_encoder_stream(b"\x80\x01a"),
@@ -836,7 +798,7 @@ fn truncated_inputs_do_not_panic() {
 fn multi_section_round_trip() {
     // Two sections referencing entries inserted by the first, with a
     // static-only section in between.
-    let mut enc = Encoder::new(300, false);
+    let mut enc = Encoder::new(300, u64::MAX, false);
     let first = enc.encode_section(
         0,
         &[
@@ -882,14 +844,10 @@ fn multi_section_round_trip() {
 #[test]
 fn split_encoder_stream_chunk_repro() {
     use crate::h3::qpack::encoder::Encoder;
+
     // An Insert With Literal Name whose name length needs a continuation
-    // byte (name >= 32 octets) produces a multi-byte instruction. With
-    // Huffman on (the production setting) the name-length prefix also
-    // carries the Huffman flag at bit 5, so the length must be measured
-    // with the flag bit excluded. QUIC `poll_recv` can deliver the
-    // instruction split across chunks; the first chunk must be buffered,
-    // not treated as a stream error, and the completed insert must land.
-    let mut enc = Encoder::new(4096, true);
+    // byte (name >= 32 octets) produces a multi-byte instruction.
+    let mut enc = Encoder::new(4096, u64::MAX, true);
     // The encoder broadcasts its table capacity on the encoder stream
     // before any insert (RFC 9204 4.3.1). Capture that instruction.
     let cap = enc.set_capacity(4096).unwrap();
@@ -899,13 +857,11 @@ fn split_encoder_stream_chunk_repro() {
 
     let mut dec = Decoder::new(4096, 8);
     assert!(dec.feed_encoder_stream(&cap).is_ok());
-    // First byte only — must be tolerated (buffered), not a connection
-    // error.
     assert!(
         dec.feed_encoder_stream(&instruction[..1]).is_ok(),
         "partial instruction must not raise QPACK_ENCODER_STREAM_ERROR"
     );
-    // Remaining bytes complete the instruction and the entry is materialized.
+    // Remaining bytes complete the instruction.
     assert!(dec.feed_encoder_stream(&instruction[1..]).is_ok());
     assert_eq!(dec.inserted(), 1, "split insert must be materialized");
 }

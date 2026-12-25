@@ -15,18 +15,16 @@ fn hex(bytes: &[u8]) -> String {
 
 #[test]
 fn decoder_stream_section_ack_classifies_high_stream_id() {
-    let mut enc = Encoder::new(256, false);
+    let mut enc = Encoder::new(256, u64::MAX, false);
     enc.encode_section(64, &[hdr("a", "b")]);
     assert!(enc.pending_refs.iter().any(|(id, _)| *id == 64));
-    // 0xC0: Section Acknowledgment, Stream ID 64.
-    assert!(enc.feed_decoder_stream(&[0xC0]).is_ok());
+
+    assert!(enc.feed_decoder_stream(&[0xC0]).is_ok()); // Section acknowledgment
     assert!(!enc.pending_refs.iter().any(|(id, _)| *id == 64));
 
-    // Stream Cancellation for a low stream ID (0x44 = Stream ID 4)
-    // frees its pending reference.
     enc.encode_section(4, &[hdr("a", "b")]);
     assert!(enc.pending_refs.iter().any(|(id, _)| *id == 4));
-    assert!(enc.feed_decoder_stream(&[0x44]).is_ok());
+    assert!(enc.feed_decoder_stream(&[0x44]).is_ok()); // stream ID 4
     assert!(!enc.pending_refs.iter().any(|(id, _)| *id == 4));
 
     // Insert Count Increment (0x01 = increment 1) is accepted once the
@@ -39,30 +37,22 @@ fn decoder_stream_section_ack_classifies_high_stream_id() {
 
 #[test]
 fn stray_decoder_stream_instructions_are_benign() {
-    // A conformant peer may send a Section Acknowledgment or Stream
-    // Cancellation for a field section the encoder has already freed
-    // (or never outstanding). RFC 9204 Section 4.4 defines no error for
-    // these; treating them as QPACK_DECODER_STREAM_ERROR closed the
-    // connection and dropped in-flight requests (the bug this guards).
-    let mut enc = Encoder::new(256, false);
+    let mut enc = Encoder::new(256, u64::MAX, false);
 
     // Section Acknowledgment for a stream with no pending reference.
     assert!(enc.feed_decoder_stream(&[0xC0]).is_ok());
     // Stream Cancellation for a stream with no pending reference.
     assert!(enc.feed_decoder_stream(&[0x44]).is_ok());
 
-    // A duplicate Section Acknowledgment after the only pending
-    // reference was already freed is likewise benign.
     enc.encode_section(4, &[hdr("a", "b")]);
     assert!(enc.feed_decoder_stream(&[0x44]).is_ok());
-    assert!(enc.feed_decoder_stream(&[0x44]).is_ok());
+    assert!(enc.feed_decoder_stream(&[0x44]).is_ok()); // No pending reference anymore
 }
 
 #[test]
 fn vector_b1_static_name_ref() {
-    // RFC 9204 B.1: literal field line with a static name reference. The
-    // decoder advertises capacity 0, so the dynamic table is unused.
-    let mut enc = Encoder::new(0, false);
+    // Test vector from RFC 9204 B.1 (literal field line with a static name reference)
+    let mut enc = Encoder::new(0, u64::MAX, false);
     let out = enc.encode_section(0, &[hdr(":path", "/index.html")]);
     assert_eq!(hex(&out.block), "0000510b2f696e6465782e68746d6c");
     assert!(out.encoder_stream.is_empty());
@@ -70,10 +60,8 @@ fn vector_b1_static_name_ref() {
 
 #[test]
 fn vector_b2_dynamic_post_base() {
-    // RFC 9204 B.2: Set Capacity 220, two inserts with static name
-    // references, then a field section referencing them post-Base
-    // (Required Insert Count = 2, Sign = 1, Delta Base = 1).
-    let mut enc = Encoder::new(220, false);
+    // Test vector from RFC 9204 B.2 (Required Insert Count = 2, Sign = 1, Delta Base = 1).
+    let mut enc = Encoder::new(220, u64::MAX, false);
     assert_eq!(hex(&enc.set_capacity(220).unwrap()), "3fbd01");
     let authority = enc
         .insert_with_name_ref(b":authority", b"www.example.com")
@@ -82,8 +70,6 @@ fn vector_b2_dynamic_post_base() {
     let path = enc.insert_with_name_ref(b":path", b"/sample/path").unwrap();
     assert_eq!(hex(&path), "c10c2f73616d706c652f70617468");
 
-    // Vector path: Base fixed at 0 (the acknowledged count), so the two
-    // entries are referenced post-Base.
     let block = enc.encode_section_with_base(
         0,
         &[
@@ -97,8 +83,8 @@ fn vector_b2_dynamic_post_base() {
 
 #[test]
 fn vector_b3_insert_literal_name() {
-    // RFC 9204 B.3: Insert with Literal Name (custom-key/custom-value).
-    let mut enc = Encoder::new(220, false);
+    // Test vector from RFC 9204 B.3 (Insert with Literal Name with custom-key/custom-value).
+    let mut enc = Encoder::new(220, u64::MAX, false);
     enc.set_capacity(220);
     let ins = enc.insert_literal(b"custom-key", b"custom-value").unwrap();
     assert_eq!(
@@ -117,10 +103,9 @@ fn vector_b3_insert_literal_name() {
 
 #[test]
 fn vector_b4_duplicate_and_relative() {
-    // RFC 9204 B.4: duplicate entry 2, then an indexed field line
-    // relative to Base 4 (Required Insert Count = 4, Sign = 0, Delta
+    // Test vector from RFC 9204 B.4: (Required Insert Count = 4, Sign = 0, Delta
     // Base = 0).
-    let mut enc = Encoder::new(220, false);
+    let mut enc = Encoder::new(220, u64::MAX, false);
     enc.set_capacity(220);
     enc.insert_with_name_ref(b":authority", b"www.example.com");
     enc.insert_with_name_ref(b":path", b"/sample/path");
@@ -136,7 +121,7 @@ fn vector_b4_duplicate_and_relative() {
 fn fresh_name_inserted_then_referenced() {
     // A name that matches nothing is inserted with a literal name
     // instruction, then the section references it post-Base.
-    let mut enc = Encoder::new(220, false);
+    let mut enc = Encoder::new(220, u64::MAX, false);
     let out = enc.encode_section(0, &[hdr("custom-key", "custom-value")]);
     assert_eq!(
         hex(&out.encoder_stream),
@@ -150,7 +135,7 @@ fn fresh_name_inserted_then_referenced() {
 
 #[test]
 fn indexed_static_full_match() {
-    let mut enc = Encoder::new(0, false);
+    let mut enc = Encoder::new(0, u64::MAX, false);
     let out = enc.encode_section(0, &[hdr(":method", "GET")]);
     let idx = static_table::find(b":method", b"GET").unwrap() as u8;
     assert_eq!(hex(&out.block), format!("0000{:02x}", 0xc0 | idx));
@@ -159,30 +144,27 @@ fn indexed_static_full_match() {
 #[test]
 fn relative_ref_from_fixed_base() {
     // Entries inserted beforehand are referenced relative to Base = the
-    // insert count; nothing new is inserted, so Sign = 0, Delta = 0.
-    let mut enc = Encoder::new(220, false);
+    // insert count. Nothing new is inserted, so Sign = 0, Delta = 0.
+    let mut enc = Encoder::new(220, u64::MAX, false);
     enc.set_capacity(220);
     enc.insert_with_name_ref(b":authority", b"www.example.com");
     enc.insert_with_name_ref(b":path", b"/sample/path");
     let out = enc.encode_section(0, &[hdr(":path", "/sample/path")]);
+
     // Required Insert Count = 2 -> (2 mod 12) + 1 = 3; relative index of
     // absolute 1 from Base 2 is 0.
     assert_eq!(hex(&out.block), "030080");
     assert!(out.encoder_stream.is_empty());
 }
 
-/// The production encoder must reference dynamic entries against the
-/// decoder's *acknowledged* insert count, not its own (which runs ahead
-/// while a client is busy consuming a large response). An unacknowledged
-/// entry must be referenced with a Post-Base index (RFC 9204 2.1.2); a
-/// relative index above the peer's Largest Reference is a decompression
-/// failure that a strict client (Neqo/Firefox) turns into a connection
-/// close — which is the reported "concurrent requests ignored while a big
-/// download streams" hang.
 #[test]
 fn ack_base_uses_post_base_for_unacknowledged_entry() {
-    let mut enc = Encoder::new(220, false);
+    // An unacknowledged entry must be referenced with a Post-Base index (RFC 9204 2.1.2),
+    // meaning a relative index above the peer's Largest Reference would be a decompression
+    // failure that leads a strict client (such as Firefox) to close the connection.
+    let mut enc = Encoder::new(220, u64::MAX, false);
     enc.set_capacity(220);
+
     // Insert two entries but never feed the client's decoder stream, so the
     // encoder's known_received stays 0 (nothing acknowledged yet).
     enc.insert_with_name_ref(b":authority", b"www.example.com");
@@ -192,7 +174,7 @@ fn ack_base_uses_post_base_for_unacknowledged_entry() {
     // known_received = 0, can only be referenced post-Base.
     let section = enc.encode_section_with_ack_base(0, &[hdr("x-novel", "value")]);
     // The single dynamic field line is the only instruction after the
-    // 2-byte prefix; a Post-Base Indexed Field Line occupies 0x10..=0x1F.
+    // 2-byte prefix, and a post-base indexed field line would be 0x10 to 0x1F inclusive.
     let body = &section.block[2..];
     assert_eq!(body.len(), 1, "exactly one field line");
     assert_eq!(
@@ -208,7 +190,7 @@ fn ack_base_uses_post_base_for_unacknowledged_entry() {
 
 #[test]
 fn ack_base_uses_relative_for_acknowledged_entry() {
-    let mut enc = Encoder::new(220, false);
+    let mut enc = Encoder::new(220, u64::MAX, false);
     enc.set_capacity(220);
     enc.insert_with_name_ref(b":authority", b"www.example.com");
     enc.insert_with_name_ref(b":path", b"/sample/path");
@@ -221,7 +203,7 @@ fn ack_base_uses_relative_for_acknowledged_entry() {
     let section = enc.encode_section_with_ack_base(0, &[hdr(":authority", "www.example.com")]);
     let body = &section.block[2..];
     assert_eq!(body.len(), 1, "exactly one field line");
-    // A relative Indexed Field Line for the dynamic table occupies 0x80..=0xBF.
+    // A relative Indexed Field Line for the dynamic table would be from 0x80 to 0x8F inclusive.
     assert_eq!(
         body[0] & 0xC0,
         0x80,
@@ -235,7 +217,7 @@ fn ack_base_uses_relative_for_acknowledged_entry() {
 
 #[test]
 fn huffman_used_when_shorter() {
-    let mut enc = Encoder::new(0, true);
+    let mut enc = Encoder::new(0, u64::MAX, true);
     let out = enc.encode_section(
         0,
         &[hdr(":path", "www.example.com/aaaaaaaaaaaaaaaaaaaaaaaaa")],
@@ -255,9 +237,9 @@ fn huffman_used_when_shorter() {
 
 #[test]
 fn sensitive_never_indexed() {
-    let mut enc = Encoder::new(220, false);
+    let mut enc = Encoder::new(220, u64::MAX, false);
     let out = enc.encode_section(0, &[hdr("authorization", "Bearer xyz")]);
-    // No encoder stream instruction: the field is never stored.
+    // The field is never stored, so no encoder stream instruction.
     assert!(out.encoder_stream.is_empty());
     // Literal with Literal Name, N=1: the N bit (0x10) is set.
     assert_ne!(out.block.as_ref()[2] & 0x10, 0);
@@ -270,7 +252,7 @@ fn insert_skipped_when_it_would_evict_referenced_entry() {
     // references it, and the second field (71 bytes) does not fit
     // without evicting it, so the insert is skipped and the field is
     // sent as a literal name.
-    let mut enc = Encoder::new(100, false);
+    let mut enc = Encoder::new(100, u64::MAX, false);
     enc.set_capacity(100);
     enc.insert_with_name_ref(b":authority", b"www.example.com");
     let out = enc.encode_section(
@@ -285,14 +267,14 @@ fn insert_skipped_when_it_would_evict_referenced_entry() {
     assert_eq!(block[2], 0x80);
     // Second field line: literal with literal name (starts `001`).
     assert_eq!(block[3] & 0xe0, 0x20);
-    // No Insert with Literal Name instruction was queued.
+    // No Insert with Literal Name instruction queued.
     assert!(out.encoder_stream.is_empty());
     assert_eq!(enc.dynamic.len(), 1);
 }
 
 #[test]
 fn no_duplicate_set_capacity_instruction() {
-    let mut enc = Encoder::new(220, false);
+    let mut enc = Encoder::new(220, u64::MAX, false);
     enc.set_capacity(220);
     let out = enc.encode_section(0, &[hdr(":path", "/sample/path")]);
     assert!(out.encoder_stream.is_empty());
@@ -300,7 +282,7 @@ fn no_duplicate_set_capacity_instruction() {
 
 #[test]
 fn empty_section() {
-    let mut enc = Encoder::new(220, false);
+    let mut enc = Encoder::new(220, u64::MAX, false);
     let out = enc.encode_section(0, &[]);
     // Prefix only: Required Insert Count 0, Sign 0, Delta Base 0.
     assert_eq!(hex(&out.block), "0000");
@@ -311,9 +293,8 @@ fn empty_section() {
 fn static_only_section_announces_zero_ric() {
     // A section that references only static entries must announce a
     // Required Insert Count of 0 even when the dynamic table is
-    // non-empty (RFC 9204 Section 2.1.2: it is one larger than the
-    // largest referenced absolute index, so 0 when none are referenced).
-    let mut enc = Encoder::new(220, false);
+    // non-empty (see RFC 9204 Section 2.1.2).
+    let mut enc = Encoder::new(220, u64::MAX, false);
     enc.set_capacity(220);
     enc.insert_with_name_ref(b":authority", b"www.example.com");
     let out = enc.encode_section(0, &[hdr(":method", "GET")]);
@@ -323,11 +304,8 @@ fn static_only_section_announces_zero_ric() {
     assert!(out.encoder_stream.is_empty());
 }
 
-/// Strict, independent decoder for a single QPACK "Insert With Literal
-/// Name" instruction (RFC 9204 Section 4.3.3). Deliberately does NOT use
-/// the project's `push_string`/`read_string`, so it reproduces exactly
-/// what a third-party decoder (e.g. Chromium) does: the name length uses
-/// a 5-bit prefix with the Huffman flag at bit 5.
+/// Decode (using a strict decoder, similarly to some third-party decoders, like
+/// one on Chromium) a single QPACK "Insert With Literal Name" instruction.
 fn strict_decode_insert_literal_name(buf: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     let mut off = 0usize;
     let first = *buf.get(off)?;
@@ -390,12 +368,7 @@ fn strict_decode_insert_literal_name(buf: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
 
 #[test]
 fn insert_with_literal_name_survives_strict_decode() {
-    // Reproduces the hang Chromium reports: the encoder stream carries an
-    // "Insert With Literal Name" instruction whose name length must be a
-    // 5-bit prefix with the Huffman flag at bit 5. With Huffman enabled
-    // (the production setting), a 4-bit prefix misplaces the flag and
-    // corrupts the stream, so a strict decoder cannot recover the name.
-    let mut enc = Encoder::new(220, true);
+    let mut enc = Encoder::new(220, u64::MAX, true);
     enc.set_capacity(220);
     let ins = enc
         .insert_literal(b"x-custom-header", b"hello-world")
@@ -410,7 +383,7 @@ fn insert_with_literal_name_survives_strict_decode() {
 #[test]
 fn neqo_ici_roundtrip_repro() {
     use crate::h3::qpack::decoder::Decoder;
-    let mut enc = Encoder::new(4096, false);
+    let mut enc = Encoder::new(4096, u64::MAX, false);
     let mut dec = Decoder::new(4096, 16);
     for i in 0..64u64 {
         let name = Bytes::from(format!("x-header-{i}"));
@@ -432,12 +405,10 @@ fn neqo_ici_roundtrip_repro() {
 #[test]
 fn split_decoder_stream_chunk_repro() {
     // A Section Acknowledgment for stream ID 128 needs two bytes
-    // (0xFF + 0x01): the 7-bit Stream ID prefix overflows into a
-    // continuation byte. QUIC `poll_recv` can deliver these bytes in
-    // separate chunks. Feeding the first byte alone must NOT error.
-    let mut enc = Encoder::new(256, false);
+    // (0xFF + 0x01), meaning the 7-bit Stream ID prefix would overflow into a
+    // continuation byte.
+    let mut enc = Encoder::new(256, u64::MAX, false);
     enc.encode_section(128, &[hdr("a", "b")]);
-    // First byte only — must be tolerated (buffered), not a connection error.
     assert!(
         enc.feed_decoder_stream(&[0xFF]).is_ok(),
         "partial instruction must not raise QPACK_DECODER_STREAM_ERROR"
@@ -448,12 +419,8 @@ fn split_decoder_stream_chunk_repro() {
 
 #[test]
 fn decoder_stream_batch_larger_than_one_instruction_is_accepted() {
-    // One QUIC chunk can carry many complete decoder-stream instructions:
-    // under load a peer acknowledges every field section it decodes and the
-    // transport may deliver all of those acknowledgments in a single chunk.
-    // The buffer bound applies to one instruction (10 octets), not to the
-    // chunk, so a valid batch must not raise QPACK_DECODER_STREAM_ERROR.
-    let mut enc = Encoder::new(256, false);
+    // One QUIC chunk can carry many complete decoder-stream instructions
+    let mut enc = Encoder::new(256, u64::MAX, false);
     let mut batch = Vec::new();
     for stream_id in (0..=316u64).step_by(4) {
         integer::encode(&mut batch, stream_id, 7, 0x80);
@@ -467,7 +434,7 @@ fn endless_decoder_stream_continuation_is_rejected() {
     // A prefixed integer is at most 10 octets (RFC 9204 Section 4.1.1).
     // An instruction whose continuation bytes never terminate must be
     // rejected instead of buffered forever.
-    let mut enc = Encoder::new(256, false);
+    let mut enc = Encoder::new(256, u64::MAX, false);
     let mut runaway = vec![0x3f]; // `00` + 6-bit increment prefix, all ones
     runaway.extend_from_slice(&[0x80; 10]);
     assert_eq!(
@@ -478,9 +445,9 @@ fn endless_decoder_stream_continuation_is_rejected() {
 
 #[test]
 fn insert_with_literal_name_huffman_flag_at_bit_five() {
-    // Byte-level check: with Huffman on, the H flag of an Insert With
-    // Literal Name must sit at bit 5 (0x20), not bit 4 (0x10).
-    let mut enc = Encoder::new(220, true);
+    // With Huffman on, the H flag of an Insert With Literal Name must
+    // be present at bit 5 (0x20), not bit 4 (0x10).
+    let mut enc = Encoder::new(220, u64::MAX, true);
     enc.set_capacity(220);
     let ins = enc.insert_literal(b"x-custom-header", b"hello").unwrap();
     let pos = ins
@@ -494,13 +461,10 @@ fn insert_with_literal_name_huffman_flag_at_bit_five() {
     );
 }
 
-/// Decoder-stream integers past their prefix (RFC 9204 Section 4.1.1): an
-/// Insert Count Increment of 70 and a Section Acknowledgment for stream 200
-/// take two octets each. Reading the first octet twice made the increment
-/// 126, more than was inserted, and the instruction a decoder stream error.
 #[test]
 fn decoder_stream_integers_past_the_prefix_are_read_whole() {
-    let mut enc = Encoder::new(4096, false);
+    // See:  RFC 9204 Section 4.1.1
+    let mut enc = Encoder::new(4096, u64::MAX, false);
     let _ = enc.set_capacity(4096);
     let fields: Vec<_> = (0..70).map(|i| hdr(&format!("x-field-{i}"), "v")).collect();
     let _ = enc.encode_section(200, &fields);
@@ -525,7 +489,7 @@ fn encoder_should_not_block_too_much() {
     // The encoder must not block a section that could be encoded with
     // the current dynamic table state. A blocked section is a bug in
     // the encoder's logic, not a network condition.
-    let mut enc = Encoder::with_max_blocked(2048, 8, false);
+    let mut enc = Encoder::new(2048, 8, false);
     enc.set_capacity(2048);
 
     for i in 0..8 {

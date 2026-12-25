@@ -1,7 +1,6 @@
 //! QPACK static table (RFC 9204 Appendix A).
 //!
-//! The 99 entries are identical for every connection. Names are lowercase
-//! ASCII and values preserve their exact bytes from the RFC.
+//! Names are lowercase ASCII and values preserve their exact bytes from the RFC.
 
 /// Number of entries in the static table (indices `0..99`).
 pub(crate) const STATIC_TABLE_SIZE: usize = 99;

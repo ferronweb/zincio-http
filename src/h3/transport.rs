@@ -1,8 +1,4 @@
 //! QUIC transport abstraction for the HTTP/3 implementation.
-//!
-//! The HTTP/3 layer writes against these polling-based traits instead of a
-//! concrete QUIC stack, so adapters are mechanical. Streams are boxed because
-//! the connection driver hands them to per-request tasks.
 
 use std::task::{Context, Poll};
 

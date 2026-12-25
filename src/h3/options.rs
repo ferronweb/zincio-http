@@ -1,5 +1,3 @@
-//! Configuration options for the native HTTP/3 connection driver.
-
 use crate::h3::settings::LocalSettings;
 
 /// Configuration options for the HTTP/3 connection handler.

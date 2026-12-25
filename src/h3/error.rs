@@ -1,7 +1,4 @@
 //! HTTP/3 error types and the QUIC transport error abstraction.
-//!
-//! [`TransportError`] covers QUIC failures; [`H3Error`] carries RFC 9114
-//! application codes. QPACK errors live with the QPACK codec.
 
 use std::{error::Error, fmt, io};
 

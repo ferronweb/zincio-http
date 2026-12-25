@@ -1,8 +1,4 @@
 //! HTTP/3 request-stream upgrade to raw bidirectional I/O.
-//!
-//! After the final response, the application may take over the request stream
-//! as [`tokio::io`] I/O. Reads and writes share the stream through an async
-//! mutex.
 
 use std::{
     future::Future,

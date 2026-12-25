@@ -1,10 +1,5 @@
 //! HTTP/3 control plane: the control stream, QPACK streams, and their
 //! connection-level state (RFC 9114 Section 6).
-//!
-//! The control plane owns this endpoint's outbound unidirectional streams,
-//! the peer's inbound streams, and the QPACK codecs shared with request
-//! streams. RFC 9114 Section 6.2 stream-type and frame-ordering rules are
-//! enforced here; unknown stream types are drained and ignored.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -604,7 +599,7 @@ impl ControlStreams {
                 settings.normalize();
                 self.peer.apply(&settings);
                 {
-                    *self.shared.encoder.lock() = Some(Encoder::with_max_blocked(
+                    *self.shared.encoder.lock() = Some(Encoder::new(
                         self.peer.qpack_max_table_capacity(),
                         self.peer.qpack_blocked_streams(),
                         true,

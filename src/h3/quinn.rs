@@ -1,8 +1,4 @@
 //! `quinn` transport adapter (behind the `h3-quinn` feature).
-//!
-//! Maps the transport traits onto quinn's stateful streams. Persistent
-//! accept/open futures preserve wakeups, and partial writes are buffered so
-//! the HTTP/3 side can send whole buffers.
 
 use std::{
     future::Future,

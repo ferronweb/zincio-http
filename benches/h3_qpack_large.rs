@@ -3,7 +3,7 @@ use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use zincio_http::qpack::Encoder;
 
 fn populated_encoder(n: usize) -> (Encoder, Vec<(Bytes, Bytes)>) {
-    let mut encoder = Encoder::new(1 << 24, false);
+    let mut encoder = Encoder::new(1 << 24, u64::MAX, false);
     let headers: Vec<(Bytes, Bytes)> = (0..n)
         .map(|i| {
             (

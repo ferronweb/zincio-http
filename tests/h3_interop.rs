@@ -289,7 +289,7 @@ impl Fixture {
         let decoder_stream = conn.open_uni().await.expect("decoder stream");
         Fixture {
             conn,
-            encoder: Encoder::new(0, false),
+            encoder: Encoder::new(0, u64::MAX, false),
             decoder: Decoder::new(capacity, blocked as usize),
             control,
             encoder_stream,

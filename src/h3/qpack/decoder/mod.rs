@@ -1,5 +1,3 @@
-//! QPACK decoder implementation (RFC 9204 Sections 2.2, 4.3 and 4.5).
-
 use std::collections::VecDeque;
 
 use bytes::Bytes;
@@ -79,7 +77,7 @@ struct BlockedSection {
     since: u64,
 }
 
-/// QPACK decoder (mirrors dynamic table and decodes field sections too).
+/// Decodes QPACK field sections and encoder-stream instructions.
 #[derive(Debug)]
 pub struct Decoder {
     dynamic: DynamicTable,
@@ -264,11 +262,10 @@ impl Decoder {
             consumed += len;
         }
         self.decoder_stream_pending.drain(..consumed);
-
+        // Reject an overlong partial instruction instead of buffering it indefinitely.
         if self.decoder_stream_pending.len() > MAX_DECODER_STREAM_INSTRUCTION {
             return Err(QpackError::DecoderStream);
         }
-
         Ok(())
     }
 
@@ -336,9 +333,8 @@ impl Decoder {
         Ok(sections)
     }
 
-    /// Parses a single complete encoder stream instruction (RFC 9204
-    /// Section 4.3) from `instr` and performs dynamic table update (if it is
-    /// specified in the instruction).
+    /// Parses one complete encoder-stream instruction. The caller checks
+    /// its length first.
     #[inline]
     fn parse_encoder_instruction(&mut self, instr: &[u8]) -> Result<(), QpackError> {
         let mut off = 0;
@@ -580,8 +576,7 @@ impl Decoder {
                 (name, value)
             };
 
-            // Account the field before retaining it, so to be able to reject a
-            // too-large section before it would be decoded.
+            // Check the section-size budget before retaining this field.
             size = size.saturating_add(name.len() + value.len() + FIELD_OVERHEAD);
             if budget.is_some_and(|limit| size > limit) {
                 return Err(QpackError::DecompressionFailed);
@@ -646,9 +641,9 @@ impl Decoder {
     /// Reads an N-bit-prefix string literal (RFC 9204 Section 4.1.2) at
     /// `off`, advancing `off` past it.
     ///
-    /// `header` is an already-consumed octet carrying the Huffman bit (its `prefix_bits - 1` bit)
-    /// and the length prefix. For name strings, `header` is the field line's or instruction's
-    /// first octet, which pairs with the name length prefix.
+    /// `header` is the already-consumed first octet, containing the Huffman
+    /// flag and length prefix. For name strings, it is the field line's or
+    /// instruction's first octet.
     #[inline]
     fn read_string(
         &self,

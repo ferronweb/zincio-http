@@ -493,8 +493,8 @@ fn is_known_frame_type(ty: u64) -> bool {
     )
 }
 
-/// Reserved grease identifiers: `0x1f * N + 0x21` (RFC 9114 Sections 7.2.8
-/// and 7.2.4.1) — must be ignored, never interpreted.
+/// Reserved grease identifiers have the form `0x1f * N + 0x21` (RFC 9114
+/// Sections 7.2.8 and 7.2.4.1) and must be ignored.
 #[inline]
 fn is_grease(v: u64) -> bool {
     v >= 0x21 && (v - 0x21).is_multiple_of(0x1f)

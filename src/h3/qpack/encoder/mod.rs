@@ -1,5 +1,3 @@
-//! QPACK encoder implementation (RFC 9204 Sections 4.3 and 4.5).
-
 use std::collections::VecDeque;
 
 use bytes::Bytes;
@@ -29,8 +27,7 @@ const STREAM_CANCELLATION: u8 = 0x40;
 #[allow(dead_code)]
 const INSERT_COUNT_INCREMENT: u8 = 0x00;
 
-/// Largest possible decoder-stream instruction (a 6-bit prefix plus nine
-/// continuation octets carrying a 62-bit integer, see RFC 9204 Section 4.1.1).
+/// Largest possible decoder-stream instruction (RFC 9204 Section 4.1.1).
 const MAX_DECODER_STREAM_INSTRUCTION: usize = 10;
 
 /// `1 T` + 6-bit index: Indexed Field Line (RFC 9204 4.5.2).
@@ -61,7 +58,7 @@ pub struct EncodedSection {
     pub encoder_stream: Bytes,
 }
 
-/// QPACK encoder (which also encodeds field sections).
+/// Encodes QPACK field sections and processes decoder-stream instructions.
 #[derive(Debug)]
 pub struct Encoder {
     dynamic: DynamicTable,
@@ -580,11 +577,10 @@ impl Encoder {
             consumed += len;
         }
         self.decoder_stream_pending.drain(..consumed);
-
+        // Reject an overlong partial instruction instead of buffering it indefinitely.
         if self.decoder_stream_pending.len() > MAX_DECODER_STREAM_INSTRUCTION {
             return Err(QpackError::DecoderStream);
         }
-
         Ok(())
     }
 }

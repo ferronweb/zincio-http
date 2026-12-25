@@ -61,7 +61,7 @@ fn response_headers() -> Vec<(Bytes, Bytes)> {
 /// Encodes `headers` with the given capacity/Huffman settings and returns
 /// the field-section block plus the full encoder stream the decoder needs.
 fn encode(headers: &[(Bytes, Bytes)], capacity: u64, huffman: bool) -> (Bytes, Bytes) {
-    let mut encoder = Encoder::new(capacity, huffman);
+    let mut encoder = Encoder::new(capacity, u64::MAX, huffman);
     let mut encoder_stream = Vec::new();
     if let Some(bytes) = encoder.set_capacity(capacity) {
         encoder_stream.extend_from_slice(&bytes);
@@ -88,7 +88,7 @@ fn bench_roundtrip(c: &mut Criterion) {
 
                 group.bench_function(format!("{tag}/encode"), |b| {
                     b.iter(|| {
-                        let mut encoder = Encoder::new(capacity, huffman);
+                        let mut encoder = Encoder::new(capacity, u64::MAX, huffman);
                         if let Some(bytes) = encoder.set_capacity(capacity) {
                             std::hint::black_box(&bytes);
                         }

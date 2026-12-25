@@ -1,5 +1,4 @@
-//! Prefixed-integer representation (RFC 7541 Section 5.1, RFC 9204
-//! Section 4.1.1).
+//! Prefixed-integer representation (RFC 7541 Section 5.1, RFC 9204 Section 4.1.1).
 
 use super::HpackError;
 

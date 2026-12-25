@@ -19,9 +19,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 /// It implements both [`AsyncRead`] and [`AsyncWrite`], so it can be used as a
 /// plain async I/O object by the protocol taking over the connection.
 ///
-/// Any bytes that were already read from the socket as part of the HTTP request
-/// but not yet consumed are prepended to the read stream via the `leftover`
-/// buffer, ensuring no data is lost during the transition.
+/// Any bytes already read from the socket as part of the HTTP request are
+/// returned before bytes from the underlying I/O.
 pub struct Upgraded {
     io: SendWrapper<Box<dyn UpgradedIo>>,
     leftover: Option<bytes::Bytes>,
@@ -114,10 +113,7 @@ impl AsyncRead for Upgraded {
             }
             poll => {
                 if poll.is_ready() && buf.remaining() == orig_buf_len {
-                    // No data has been read, mark the I/O as "ended".
-                    //
-                    // If there was no data where more data would be expected,
-                    // this would be Poll::Pending (pending I/O op)...
+                    // A ready read with no bytes means the I/O has ended.
                     self.has_ended = true;
                 }
                 poll
@@ -266,10 +262,6 @@ impl Future for OnUpgrade {
 /// Returns `None` if the request does not carry an upgrade token, which
 /// happens when the connection handler was not configured to support upgrades
 /// or the upgrade extension has already been consumed.
-///
-/// # Panics
-///
-/// Does not panic; returns `None` instead of panicking on missing state.
 #[inline]
 pub fn prepare_upgrade(req: &mut Request<impl Body>) -> Option<OnUpgrade> {
     req.extensions_mut().remove::<Upgrade>().map(|inner| {

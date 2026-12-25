@@ -239,7 +239,7 @@ fn blocked_stream_limit() {
 #[test]
 fn same_stream_sections_stay_ordered() {
     // A second section on a blocked stream is queued behind the first,
-    // even when it could be decoded already...
+    // even when it could be decoded already.
     let mut enc = crate::h3::qpack::encoder::Encoder::new(220, u64::MAX, false);
     let mut es = Vec::new();
     es.extend_from_slice(&enc.set_capacity(220).unwrap());
@@ -283,7 +283,7 @@ fn static_only_section_on_populated_table() {
 
 #[test]
 fn literals_with_literal_name() {
-    // Literal Field Line with Literal Name, sensistive (N=1) and not.
+    // Literal Field Line with Literal Name, sensitive (N=1) and not.
     let mut dec = Decoder::new(0, 8);
     let headers = dec
         .decode_block(b"\x00\x00\x23foo\x03bar\x33foo\x03baz", 0, 0)
@@ -581,7 +581,6 @@ fn eviction_into_unacknowledged_rejected() {
 
 #[test]
 fn decoder_stream_section_instructions_are_accepted() {
-    // Decoder::feed_decoder_stream only validates...
     let mut dec = Decoder::new(0, 8);
 
     assert!(dec.feed_decoder_stream(&[0xC0]).is_ok());
@@ -759,7 +758,7 @@ fn ric_mismatch_rejected() {
 
 #[test]
 fn truncated_inputs_do_not_panic() {
-    // A string literal that promises more bytes than the chunk holds (truncated)...
+    // A string literal that promises more bytes than the chunk holds.
     let mut dec = Decoder::new(220, 8);
     assert!(dec.feed_encoder_stream(b"\x4aab").is_ok());
 
@@ -836,8 +835,8 @@ fn multi_section_round_trip() {
         dec.decode_block(&third.block, 1, 0).unwrap().as_deref(),
         Some(&[hdr(":method", "GET")][..])
     );
-    // First section acked: stream 1; second too. The increment merged
-    // into the first acknowledgment... plus the second.
+    // First section acked: stream 1; second too. The increment merges
+    // into the first acknowledgment, with the second separate.
     assert_eq!(dec.known_received(), 2);
 }
 

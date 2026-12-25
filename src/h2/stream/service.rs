@@ -29,9 +29,7 @@ fn start_send(
             send,
         )
     };
-    // SAFETY: the slot is empty. A parked future is only taken once it
-    // has completed, so no pinned value is moved.
-    unsafe { *slot.as_mut().get_unchecked_mut() = Some(send) };
+    slot.set(Some(send));
 }
 
 pin_project! {
@@ -151,22 +149,22 @@ where
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let mut this = self.project();
         loop {
-            if let Some(msg_tx_fut) = this.msg_tx_fut.as_mut().as_pin_mut() {
-                match msg_tx_fut.poll(cx) {
-                    Poll::Ready(Ok(_)) => {
-                        // SAFETY: Pin is re-borrowed here
-                        let uckm = unsafe { this.msg_tx_fut.as_mut().get_unchecked_mut() };
-                        uckm.take();
-                        let _ = this.wake_tx.try_send(());
-                    }
-                    Poll::Ready(Err(_)) => {
-                        // SAFETY: Pin is re-borrowed here
-                        let uckm = unsafe { this.msg_tx_fut.as_mut().get_unchecked_mut() };
-                        uckm.take();
-                        return Poll::Ready(());
-                    }
-                    Poll::Pending => return Poll::Pending,
+            match this
+                .msg_tx_fut
+                .as_mut()
+                .as_pin_mut()
+                .map(|fut| fut.poll(cx))
+            {
+                Some(Poll::Ready(Ok(_))) => {
+                    this.msg_tx_fut.set(None);
+                    let _ = this.wake_tx.try_send(());
                 }
+                Some(Poll::Ready(Err(_))) => {
+                    this.msg_tx_fut.set(None);
+                    return Poll::Ready(());
+                }
+                Some(Poll::Pending) => return Poll::Pending,
+                None => {}
             }
             // Drain the outbound queue first: the states are only
             // driven again once the queue is empty, so a completed
@@ -431,8 +429,7 @@ where
                             Poll::Ready(()) => {}
                             Poll::Pending => return ServicePoll::Pending,
                         }
-                        // The write itself happens later on the
-                        // connection task...
+                        // The write itself happens later on the connection task.
                         sender.into_inner().send(Ok(())).ok();
                         continue;
                     }
@@ -456,40 +453,30 @@ where
         msg: StreamMsg,
         cx: &mut Context<'_>,
     ) -> Poll<()> {
-        if let Some(msg_tx_fut2) = msg_tx_fut.as_mut().as_pin_mut() {
-            match msg_tx_fut2.poll(cx) {
-                Poll::Ready(Ok(_)) => {
-                    // SAFETY: Pin is re-borrowed here
-                    let uckm = unsafe { msg_tx_fut.as_mut().get_unchecked_mut() };
-                    uckm.take();
-                    let _ = wake_tx.try_send(());
-                }
-                Poll::Ready(Err(_)) => {
-                    return Poll::Ready(());
-                }
-                Poll::Pending => return Poll::Pending,
+        match msg_tx_fut.as_mut().as_pin_mut().map(|fut| fut.poll(cx)) {
+            Some(Poll::Ready(Ok(_))) => {
+                msg_tx_fut.set(None);
+                let _ = wake_tx.try_send(());
             }
+            Some(Poll::Ready(Err(_))) => return Poll::Ready(()),
+            Some(Poll::Pending) => return Poll::Pending,
+            None => {}
         }
 
         start_send(msg_tx, msg_tx_fut.as_mut(), msg);
 
-        if let Some(msg_tx_fut2) = msg_tx_fut.as_mut().as_pin_mut() {
-            match msg_tx_fut2.poll(cx) {
-                Poll::Ready(Ok(_)) => {
-                    // SAFETY: Pin is re-borrowed here
-                    let uckm = unsafe { msg_tx_fut.as_mut().get_unchecked_mut() };
-                    uckm.take();
-                    let _ = wake_tx.try_send(());
-                    return Poll::Ready(());
-                }
-                Poll::Ready(Err(_)) => {
-                    // SAFETY: Pin is re-borrowed here
-                    let uckm = unsafe { msg_tx_fut.as_mut().get_unchecked_mut() };
-                    uckm.take();
-                    return Poll::Ready(());
-                }
-                Poll::Pending => return Poll::Pending,
+        match msg_tx_fut.as_mut().as_pin_mut().map(|fut| fut.poll(cx)) {
+            Some(Poll::Ready(Ok(_))) => {
+                msg_tx_fut.set(None);
+                let _ = wake_tx.try_send(());
+                return Poll::Ready(());
             }
+            Some(Poll::Ready(Err(_))) => {
+                msg_tx_fut.set(None);
+                return Poll::Ready(());
+            }
+            Some(Poll::Pending) => return Poll::Pending,
+            None => {}
         }
 
         Poll::Pending
@@ -511,29 +498,24 @@ where
     ) -> Poll<()> {
         let mut flush = false;
         loop {
-            if let Some(msg_tx_fut2) = msg_tx_fut.as_mut().as_pin_mut() {
-                match msg_tx_fut2.poll(cx) {
-                    Poll::Ready(Ok(_)) => {
-                        // SAFETY: Pin is re-borrowed here
-                        let uckm = unsafe { msg_tx_fut.as_mut().get_unchecked_mut() };
-                        uckm.take();
-                        if !*end {
-                            flush = true;
-                        }
-                    }
-                    Poll::Ready(Err(_)) => {
-                        // SAFETY: Pin is re-borrowed here
-                        let uckm = unsafe { msg_tx_fut.as_mut().get_unchecked_mut() };
-                        uckm.take();
-                        return Poll::Ready(());
-                    }
-                    Poll::Pending => {
-                        if flush {
-                            let _ = wake_tx.try_send(());
-                        }
-                        return Poll::Pending;
+            match msg_tx_fut.as_mut().as_pin_mut().map(|fut| fut.poll(cx)) {
+                Some(Poll::Ready(Ok(_))) => {
+                    msg_tx_fut.set(None);
+                    if !*end {
+                        flush = true;
                     }
                 }
+                Some(Poll::Ready(Err(_))) => {
+                    msg_tx_fut.set(None);
+                    return Poll::Ready(());
+                }
+                Some(Poll::Pending) => {
+                    if flush {
+                        let _ = wake_tx.try_send(());
+                    }
+                    return Poll::Pending;
+                }
+                None => {}
             }
 
             if *end {

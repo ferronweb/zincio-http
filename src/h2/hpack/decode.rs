@@ -1,6 +1,4 @@
 //! HPACK decoder (RFC 7541 Section 6).
-//!
-//! Decodes complete header blocks and mirrors the peer's dynamic table.
 
 use super::{
     integer, string,
@@ -137,8 +135,8 @@ impl Decoder {
                         self.table.add(header.clone());
                     }
 
-                    // Check the list size after adding a header field, so to not
-                    // desynchronize tables when an operation errors out
+                    // Check the list size after applying the field update so
+                    // the dynamic table stays in sync if this fails.
                     if *list_size > self.max_header_list_size {
                         return Err(HpackError::HeaderListTooLarge);
                     }

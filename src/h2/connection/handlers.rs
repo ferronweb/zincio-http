@@ -400,12 +400,9 @@ where
         data: Bytes,
     ) {
         if data.is_empty() && !end_stream {
-            // Empty chunks won't be very useful...
             return;
         }
-        // Sending a WINDOW_UPDATE frame with a zero delta (increment) is explicitly prohibited
-        // by the HTTP/2 specification and results in a STREAM_ERROR of type PROTOCOL_ERROR
-        // (Error Code 23)
+        // A zero-delta WINDOW_UPDATE is forbidden (HTTP/2 PROTOCOL_ERROR).
         if !data.is_empty() {
             self.writer
                 .write_window_update(&mut self.out, stream_id, data.len() as u32);
@@ -991,9 +988,8 @@ where
                     // continued after the trailer section).
                     return;
                 }
-                // No queue-depth reset here, so to not resetting slow
-                // consumers with INTERNAL_ERROR, which breaks large (>=10MB)
-                // static file responses.
+                // Do not reset on queue depth: resetting slow consumers with
+                // INTERNAL_ERROR breaks large (>=10MB) static file responses.
                 entry.response_started = true;
                 entry.pending_data.push_back((data, end_stream));
                 self.pump_stream_data(stream_id);
@@ -1035,7 +1031,7 @@ where
                 self.streams.remove(&stream_id);
             }
             StreamMsg::Closed => {
-                // The task ended for good...
+                // The task ended permanently.
                 let entry = match self.streams.get_mut(&stream_id) {
                     Some(entry) => entry,
                     None => return,

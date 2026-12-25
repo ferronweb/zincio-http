@@ -218,7 +218,7 @@ impl UpgradedSendStreamTask {
                 Poll::Ready(Ok(cursor)) => {
                     this.rx_fut = None;
                     if cursor.is_empty() {
-                        continue; // Nothing to send...
+                        continue; // Nothing to send.
                     }
                     let msg = super::stream::StreamMsg::Data {
                         data: Bytes::from_owner(cursor),

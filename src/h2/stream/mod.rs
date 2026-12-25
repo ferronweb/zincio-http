@@ -1,8 +1,4 @@
 //! HTTP/2 stream layer (RFC 9113 Sections 5 and 8).
-//!
-//! One task per stream communicates with the connection over bounded
-//! channels; outbound DATA is queued in `StreamEntry::pending_data` and
-//! drained under the flow-control windows.
 
 use std::{
     collections::VecDeque,

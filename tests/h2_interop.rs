@@ -1,7 +1,4 @@
 //! Interop test: the `h2` reference client against the HTTP/2 server over TCP.
-//!
-//! In the `zincio-http` repository, there is "interop" directory containing
-//! a test setup that is used to test interop with more HTTP/2 clients.
 
 #![cfg(feature = "h2")]
 

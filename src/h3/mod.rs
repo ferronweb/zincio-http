@@ -161,8 +161,7 @@ impl Body for H3Body {
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<BodyFrame<Self::Data>, Self::Error>>> {
-        // Safety: H3Body is Unpin (all fields are Unpin), so we can get &mut Self.
-        let this = unsafe { self.get_unchecked_mut() };
+        let this = self.get_mut();
 
         if this.content_length.is_some_and(|cl| this.data_read > cl) {
             return Poll::Ready(Some(Err(std::io::Error::new(
@@ -302,7 +301,7 @@ fn h3_stream_error(stream_id: u64, error: &impl std::fmt::Display) -> std::io::E
 
 /// Waits until the peer's SETTINGS bound the QPACK encoder.
 #[inline]
-async fn wait_for_encoder(shared: &Arc<SharedCodecs>, _stream_id: u64) {
+async fn wait_for_encoder(shared: &Arc<SharedCodecs>) {
     loop {
         if shared.encoder.lock().is_some() {
             return;
@@ -317,10 +316,9 @@ async fn wait_for_encoder(shared: &Arc<SharedCodecs>, _stream_id: u64) {
 async fn send_interim_response(
     stream: &SharedRequest,
     shared: &Arc<SharedCodecs>,
-    stream_id: u64,
     status: StatusCode,
 ) -> Result<(), std::io::Error> {
-    wait_for_encoder(shared, stream_id).await;
+    wait_for_encoder(shared).await;
     let mut guard = stream.lock().await;
     std::future::poll_fn(|cx| guard.poll_send_response(cx, status, &http::HeaderMap::new()))
         .await
@@ -333,16 +331,14 @@ async fn send_interim_response(
 async fn send_response(
     stream: &SharedRequest,
     shared: &Arc<SharedCodecs>,
-    stream_id: u64,
     status: StatusCode,
     headers: &http::HeaderMap,
 ) -> Result<(), std::io::Error> {
-    wait_for_encoder(shared, stream_id).await;
+    wait_for_encoder(shared).await;
     let mut guard = stream.lock().await;
-    let res = std::future::poll_fn(|cx| guard.poll_send_response(cx, status, headers))
+    std::future::poll_fn(|cx| guard.poll_send_response(cx, status, headers))
         .await
-        .map_err(h3_stream_error_to_io);
-    res
+        .map_err(h3_stream_error_to_io)
 }
 
 /// Writes one response DATA frame.
@@ -376,13 +372,13 @@ async fn abort(stream: &SharedRequest) {
 #[inline]
 async fn send_finish(stream: &SharedRequest) -> Result<(), std::io::Error> {
     let mut guard = stream.lock().await;
-    let result = std::future::poll_fn(|cx| guard.poll_finish(cx))
+    let finish_result = std::future::poll_fn(|cx| guard.poll_finish(cx))
         .await
         .map_err(h3_stream_error_to_io);
-    let result2 = std::future::poll_fn(|cx| guard.poll_stopped(cx))
+    let stopped_result = std::future::poll_fn(|cx| guard.poll_stopped(cx))
         .await
         .map_err(h3_stream_error_to_io);
-    result.or(result2)
+    finish_result.or(stopped_result)
 }
 
 /// Drives one accepted request stream to completion. The driver observes
@@ -422,9 +418,8 @@ async fn handle_request<F, Fut, ResB, ResBE, ResE>(
         let mut guard = stream.lock().await;
         let poll_headers = std::future::poll_fn(|cx| guard.poll_headers(cx));
         if let Some(timeout) = header_timeout {
-            // Awaited apart from the `match`: in its scrutinee the timeout future, which
-            // borrows `guard`, would live through the arms, and locking the stream again
-            // there waits on this guard forever.
+            // Awaited outside the `match`, because the timeout future borrows `guard`,
+            // and the arms lock the stream again, which would deadlock.
             let read = zincio::time::timeout(timeout, poll_headers).await;
             match read {
                 Ok(result) => result,
@@ -464,8 +459,8 @@ async fn handle_request<F, Fut, ResB, ResBE, ResE>(
                 }
                 return;
             }
-            // A malformed request aborts only its stream (RFC 9114
-            // Section 4.1.2), bounded by the local-reset budget.
+            // Abort only the malformed stream, bounded by the local-reset budget.
+            // (see RFC 9114 Section 4.1.2)
             if matches!(err, StreamError::Message) {
                 report(&stream_error_callback, stream_id, &err);
                 let mut guard = stream.lock().await;
@@ -568,16 +563,7 @@ async fn handle_request<F, Fut, ResB, ResBE, ResE>(
             Some(futures_util::future::Either::Right(Ok((headers, sender)))) => {
                 sender
                     .into_inner()
-                    .send(
-                        send_response(
-                            &stream,
-                            &shared,
-                            stream_id,
-                            StatusCode::EARLY_HINTS,
-                            &headers,
-                        )
-                        .await,
-                    )
+                    .send(send_response(&stream, &shared, StatusCode::EARLY_HINTS, &headers).await)
                     .ok();
             }
             Some(futures_util::future::Either::Right(Err(()))) => {
@@ -585,7 +571,7 @@ async fn handle_request<F, Fut, ResB, ResBE, ResE>(
             }
             None => {
                 if let Err(error) =
-                    send_interim_response(&stream, &shared, stream_id, StatusCode::CONTINUE).await
+                    send_interim_response(&stream, &shared, StatusCode::CONTINUE).await
                 {
                     report(&stream_error_callback, stream_id, &error);
                     abort(&stream).await;
@@ -595,16 +581,17 @@ async fn handle_request<F, Fut, ResB, ResBE, ResE>(
         }
     };
 
-    let Ok(mut response) = response_result else {
-        if let Err(error) = response_result {
+    let mut response = match response_result {
+        Ok(response) => response,
+        Err(error) => {
             report(
                 &stream_error_callback,
                 stream_id,
                 format_args!("request handler error: {error}"),
             );
+            abort(&stream).await;
+            return;
         }
-        abort(&stream).await;
-        return;
     };
 
     {
@@ -638,9 +625,7 @@ async fn handle_request<F, Fut, ResB, ResBE, ResE>(
         && !response.status().is_client_error()
         && !response.status().is_server_error()
     {
-        if let Err(error) =
-            send_interim_response(&stream, &shared, stream_id, StatusCode::CONTINUE).await
-        {
+        if let Err(error) = send_interim_response(&stream, &shared, StatusCode::CONTINUE).await {
             report(&stream_error_callback, stream_id, &error);
             abort(&stream).await;
             return;
@@ -651,7 +636,6 @@ async fn handle_request<F, Fut, ResB, ResBE, ResE>(
     if let Err(error) = send_response(
         &stream,
         &shared,
-        stream_id,
         if upgrade.is_some() && response_parts.status == StatusCode::SWITCHING_PROTOCOLS {
             // HTTP/3 upgrades use 200 OK, not 101 Switching Protocols
             StatusCode::OK

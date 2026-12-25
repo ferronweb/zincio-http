@@ -1,10 +1,4 @@
 //! HTTP/3 frame codec (RFC 9114 Section 7).
-//!
-//! Frames use QUIC variable-length integers for their type and length.
-//! [`FrameDecoder`] parses them incrementally and [`Frame::encode`] writes
-//! them; unknown and grease frames are skipped. Payload validation and the
-//! driver's stream-type rules are described by the RFC sections on each
-//! item.
 
 use std::collections::VecDeque;
 
@@ -120,7 +114,7 @@ impl Settings {
         self.entries.is_empty()
     }
 
-    /// Normalizes the payload by clamping values so to be in valid ranges.
+    /// Clamps recognized settings to the ranges supported by this implementation.
     #[inline]
     pub fn normalize(&mut self) {
         if let Some(value) = self.lookup.get_mut(&SETTINGS_QPACK_MAX_TABLE_CAPACITY) {
@@ -837,9 +831,7 @@ mod tests {
 
     #[inline]
     fn distinct_test_ids(n: usize) -> Vec<u64> {
-        // Distinct, non-reserved, non-grease identifiers for entry-cap
-        // tests (grease `0x21 + 0x1f*k` and reserved `0x02-0x05` are
-        // skipped so every entry is inserted).
+        // Distinct, non-reserved, non-grease identifiers for entry-cap tests.
         let mut ids = Vec::new();
         let mut id = 0x1000u64;
         while ids.len() < n {
@@ -853,8 +845,7 @@ mod tests {
 
     #[test]
     fn settings_lookup_returns_first_value() {
-        // `get` keeps the previous linear-scan semantics (first value
-        // wins) while running in O(1).
+        // Duplicate identifiers return the first value.
         let mut s = Settings::new();
         s.insert(0x06, 1);
         s.insert(0x06, 2);
@@ -863,10 +854,8 @@ mod tests {
 
     #[test]
     fn settings_rejects_too_many_entries() {
-        // More than MAX_SETTINGS_ENTRIES distinct identifiers ->
-        // H3_SETTINGS_ERROR after bounded work. The wire payload stays
-        // under MAX_SETTINGS_PAYLOAD here, so this isolates the entry
-        // cap (not the length cap).
+        // More than MAX_SETTINGS_ENTRIES entries is rejected; the payload
+        // stays under MAX_SETTINGS_PAYLOAD, isolating the entry cap.
         let mut s = Settings::new();
         for id in distinct_test_ids(MAX_SETTINGS_ENTRIES + 1) {
             s.insert(id, 0);
@@ -898,9 +887,8 @@ mod tests {
 
     #[test]
     fn settings_rejects_oversized_payload_without_buffering() {
-        // A SETTINGS length declaration beyond MAX_SETTINGS_PAYLOAD is
-        // rejected from the header alone (H3_SETTINGS_ERROR), without
-        // waiting for or buffering the payload.
+        // A SETTINGS length beyond MAX_SETTINGS_PAYLOAD is rejected from
+        // its header alone.
         let mut wire = BytesMut::new();
         write_varint(FRAME_SETTINGS, &mut wire);
         write_varint(MAX_SETTINGS_PAYLOAD + 1, &mut wire);
@@ -913,8 +901,8 @@ mod tests {
 
     #[test]
     fn oversized_frames_rejected_from_header() {
-        // Any frame declaring beyond MAX_FRAME_PAYLOAD is rejected
-        // immediately (H3_EXCESSIVE_LOAD) instead of buffering unboundedly.
+        // A frame longer than MAX_FRAME_PAYLOAD is rejected from its header
+        // alone (H3_EXCESSIVE_LOAD).
         let mut wire = BytesMut::new();
         write_varint(FRAME_DATA, &mut wire);
         write_varint(MAX_FRAME_PAYLOAD + 1, &mut wire);
@@ -927,7 +915,7 @@ mod tests {
 
     #[test]
     fn a_one_gib_goaway_is_refused_from_its_header() {
-        // h3spec's "MUST NOT buffer a frame longer than ..." case.
+        // Reject an oversized frame from its header (from h3spec case).
         let mut decoder = FrameDecoder::new();
         decoder.extend(Bytes::from_static(&[
             0x07, 0xc0, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00,
@@ -968,8 +956,8 @@ mod tests {
 
     #[test]
     fn a_repeated_grease_setting_is_a_duplicate() {
-        // h3spec's "treats a repeated setting identifier as an error
-        // whatever its value": 0x40 (a grease value) twice.
+        // From h3spec, a repeated setting identifier is an error even for a
+        // grease value. 0x40 (a grease identifier) twice.
         let mut decoder = FrameDecoder::new();
         decoder.extend(Bytes::from_static(&[
             0x04, 0x06, 0x40, 0x40, 0x00, 0x40, 0x40, 0x00,

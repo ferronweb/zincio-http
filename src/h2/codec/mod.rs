@@ -1,9 +1,4 @@
 //! HTTP/2 frame codec (RFC 9113 Section 6).
-//!
-//! Parses and writes every frame type, including padding and priority fields.
-//! The decoder is incremental: feed bytes with [`FrameDecoder::extend`] and
-//! pull frames with [`FrameDecoder::next_frame`]; `Ok(None)` means more input
-//! is needed.
 
 use super::error::{H2Error, Reason};
 use bytes::{Bytes, BytesMut};

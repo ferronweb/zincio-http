@@ -38,7 +38,7 @@ pub struct Http2Options {
     /// of the connection. `None` disables the limit.
     pub(crate) max_local_error_reset_streams: Option<usize>,
     /// Maximum number of streams the peer reset before this endpoint
-    /// produced a final response for them . `None` disables the limit.
+    /// produced a final response for them. `None` disables the limit.
     pub(crate) max_pending_accept_reset_streams: Option<usize>,
     /// Maximum number of frames that may make up a single, not-yet-finalized
     /// header field block (HEADERS or PUSH_PROMISE without END_HEADERS

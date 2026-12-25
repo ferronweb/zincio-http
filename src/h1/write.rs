@@ -45,7 +45,7 @@ where
             }
         }
 
-        // Responses with trailers must use chunked encoding...
+        // Responses with trailers require chunked encoding.
         let chunked = write_trailers
             || response
                 .headers()
@@ -140,9 +140,8 @@ where
                                 .await?
                         };
 
-                        // SAFETY: the borrowed I/O would be used for zerocopy only,
-                        // and zerocopy.send would drop the reference when the future itself is
-                        // dropped anyway...
+                        // SAFETY: the borrowed I/O is only used for zerocopy, and the
+                        // borrow ends when the future is dropped.
                         let zerocopy_io = unsafe { self.io.borrow_for_zerocopy() };
                         zerocopy
                             .send(zero_copy, zerocopy_io, content_length)
@@ -161,7 +160,7 @@ where
             let mut first_chunk = true;
             let mut body_len: u64 = 0;
             while let Some(chunk) = futures_util::select_biased! {
-                // Biased, to not flush the buffer before attempting to read the next chunk
+                // Biased, so the next chunk is tried before flushing the buffer.
 
                 chunk = body.frame().fuse() => chunk,
                 _ = (async {

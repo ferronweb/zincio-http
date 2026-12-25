@@ -1,8 +1,4 @@
 //! HPACK Huffman coding (RFC 7541 Appendix B).
-//!
-//! Encoding walks the 257-symbol code table; decoding walks a precomputed
-//! finite-state machine that consumes one encoded byte per table
-//! lookup (vs. one bit per walk in a binary tree).
 
 use super::huffman_table::HUFF_DFA8;
 use super::HpackError;

@@ -1,7 +1,4 @@
 //! HPACK encoder (RFC 7541 Section 6).
-//!
-//! Encodes headers into blocks and mirrors the peer's dynamic table,
-//! honoring `SETTINGS_HEADER_TABLE_SIZE`.
 
 use super::{
     integer, string,

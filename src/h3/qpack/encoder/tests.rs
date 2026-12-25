@@ -159,9 +159,9 @@ fn relative_ref_from_fixed_base() {
 
 #[test]
 fn ack_base_uses_post_base_for_unacknowledged_entry() {
-    // An unacknowledged entry must be referenced with a Post-Base index (RFC 9204 2.1.2),
-    // meaning a relative index above the peer's Largest Reference would be a decompression
-    // failure that leads a strict client (such as Firefox) to close the connection.
+    // An unacknowledged entry must be referenced with a Post-Base index
+    // (RFC 9204 Section 2.1.2); a relative index above the decoder's Largest
+    // Reference is a decompression failure.
     let mut enc = Encoder::new(220, u64::MAX, false);
     enc.set_capacity(220);
 
@@ -304,8 +304,8 @@ fn static_only_section_announces_zero_ric() {
     assert!(out.encoder_stream.is_empty());
 }
 
-/// Decode (using a strict decoder, similarly to some third-party decoders, like
-/// one on Chromium) a single QPACK "Insert With Literal Name" instruction.
+/// Decodes a single QPACK Insert With Literal Name instruction with a strict
+/// decoder (like one used on Chromium).
 fn strict_decode_insert_literal_name(buf: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     let mut off = 0usize;
     let first = *buf.get(off)?;
@@ -463,7 +463,7 @@ fn insert_with_literal_name_huffman_flag_at_bit_five() {
 
 #[test]
 fn decoder_stream_integers_past_the_prefix_are_read_whole() {
-    // See:  RFC 9204 Section 4.1.1
+    // See RFC 9204 Section 4.1.1
     let mut enc = Encoder::new(4096, u64::MAX, false);
     let _ = enc.set_capacity(4096);
     let fields: Vec<_> = (0..70).map(|i| hdr(&format!("x-field-{i}"), "v")).collect();
@@ -486,9 +486,8 @@ fn decoder_stream_integers_past_the_prefix_are_read_whole() {
 
 #[test]
 fn encoder_should_not_block_too_much() {
-    // The encoder must not block a section that could be encoded with
-    // the current dynamic table state. A blocked section is a bug in
-    // the encoder's logic, not a network condition.
+    // The encoder must not block a section that could be encoded with the
+    // current dynamic table state.
     let mut enc = Encoder::new(2048, 8, false);
     enc.set_capacity(2048);
 
@@ -502,7 +501,7 @@ fn encoder_should_not_block_too_much() {
         );
     }
 
-    // These would overflow the stream block limit, so it should be literals
+    // These exceed the stream block limit, so they must be sent as literals.
     for i in 8..16 {
         let fields: Vec<_> = vec![hdr(&format!("x-field-{i}"), "v")];
         let out = enc.encode_section(i, &fields);

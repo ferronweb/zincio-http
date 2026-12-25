@@ -275,9 +275,8 @@ pub(crate) struct Table {
     /// Name -> combined index for the dynamic entries, holding the newest
     /// index of each name.
     name: FxHashMap<Bytes, usize>,
-    /// When false (decoder side), the lookup maps are never built or
-    /// consulted: the decoder resolves by index and never calls `find`, so
-    /// maintaining them would be pure overhead.
+    /// When false (decoder side), the lookup maps are neither built nor
+    /// consulted: the decoder resolves by index and never calls `find`.
     maintain_maps: bool,
 }
 

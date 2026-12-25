@@ -193,7 +193,7 @@ fn settings_ack_with_payload_is_connection_error() {
     frames.extend_from_slice(&bad);
     let reply = run_connection(CLIENT_PREFACE, &frames, Some(Duration::from_secs(5)), None);
     let decoded = decode_frames(&reply);
-    // Should reject with GOAWAY, since the frame is invalid...
+    // Invalid SETTINGS frame: reject with GOAWAY.
     assert!(matches!(
         decoded.last().and_then(|f| match f {
             Frame::GoAway { error_code, .. } => Some(*error_code),
@@ -242,7 +242,7 @@ fn idle_timeout_closes_connection() {
     );
     let decoded = decode_frames(&reply);
 
-    // Timed out...
+    // The idle timeout sends GOAWAY.
     assert!(decoded.iter().any(|f| matches!(f, Frame::GoAway { .. })));
 }
 
@@ -671,7 +671,7 @@ fn stream_error_callback_reports_malformed_request() {
 
 #[test]
 fn connection_error_is_returned_as_err() {
-    // Some invalid SETTINGS frame...
+    // Invalid SETTINGS frame.
     let bad = [
         0x00, 0x00, 0x06, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00,
     ];

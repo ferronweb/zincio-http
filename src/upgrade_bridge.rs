@@ -1,7 +1,4 @@
 //! The write half shared by HTTP/2 and HTTP/3 upgraded streams.
-//!
-//! Upgrades hand the application a `tokio::io` stream while the protocol
-//! task keeps owning the underlying transport.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -83,7 +80,7 @@ impl AsyncWrite for UpgradedSendStreamBridge {
 
             match Pin::new(&mut send_fut).poll(cx) {
                 Poll::Ready(Ok(_)) => {
-                    // Try sending real data again in the next iteration
+                    // Try sending real data again in the next iteration.
                 }
                 Poll::Pending => {
                     // tx_fut has to be stored for the waker to get triggered in kanal.

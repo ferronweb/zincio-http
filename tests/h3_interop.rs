@@ -1,8 +1,5 @@
 //! HTTP/3 interop tests: an `h3` client and a frame-level QUIC fixture against
 //! the native server.
-//!
-//! In the `zincio-http` repository, there is "interop" directory containing
-//! a test setup that is used to test interop with more HTTP/3 clients.
 
 #![cfg(feature = "h3-quinn")]
 

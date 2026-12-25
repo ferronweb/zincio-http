@@ -1,9 +1,4 @@
 //! Primitives shared between HPACK (RFC 7541) and QPACK (RFC 9204).
-//!
-//! Both header-compression schemes use the same Huffman code
-//! (RFC 7541 Appendix B, reused verbatim by RFC 9204 Section 4.2) and the
-//! same prefix-integer representation (RFC 7541 Section 5.1, reused by
-//! RFC 9204 Section 4.3).
 
 pub(crate) mod huffman;
 pub(crate) mod huffman_table;

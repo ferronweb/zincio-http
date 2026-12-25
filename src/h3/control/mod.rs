@@ -1,5 +1,4 @@
-//! HTTP/3 control plane: the control stream, QPACK streams, and their
-//! connection-level state (RFC 9114 Section 6).
+//! HTTP/3 control plane (RFC 9114 Section 6).
 
 use std::collections::VecDeque;
 use std::sync::Arc;

@@ -1,10 +1,7 @@
 //! # zincio-http
 //!
-//! High-performance HTTP/1.1, HTTP/2, and HTTP/3 server implementation
-//! for the [`zincio`] async runtime.
-//!
-//! `zincio-http` provides HTTP/1.0, HTTP/1.1, HTTP/2, and HTTP/3 server implementations on top
-//! of the `zincio` asynchronous Rust runtime.
+//! High-performance HTTP/1.1, HTTP/2, and HTTP/3 server implementation built on top
+//! of the [`zincio`] async runtime.
 //!
 //! ## Feature flags
 //!

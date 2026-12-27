@@ -1063,6 +1063,7 @@ where
         status_buf[0] = b'0' + (code / 100) as u8;
         status_buf[1] = b'0' + ((code / 10) % 10) as u8;
         status_buf[2] = b'0' + (code % 10) as u8;
+        // Hmm... remove this?
         let status_value = match &status_buf {
             b"200" => Bytes::from_static(b"200"),
             b"201" => Bytes::from_static(b"201"),
@@ -1079,6 +1080,7 @@ where
             b"503" => Bytes::from_static(b"503"),
             _ => Bytes::copy_from_slice(&status_buf),
         };
+
         let mut fields: SmallVec<HpackHeader, 8> = SmallVec::with_capacity(headers.len() + 1);
         fields.push(HpackHeader::new(
             Bytes::from_static(b":status"),
@@ -1094,6 +1096,7 @@ where
                 Bytes::copy_from_slice(value.as_bytes()),
             ));
         }
+
         self.frame_buffer.clear();
         self.encoder.encode(&fields, &mut self.frame_buffer);
         // Ensure `out` can hold the field block without growing.

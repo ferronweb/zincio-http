@@ -1005,8 +1005,7 @@ where
                 entry.local_ended = true;
                 entry.response_started = true;
                 self.frame_buffer.clear();
-                let mut headers: SmallVec<[HpackHeader; 8]> =
-                    SmallVec::with_capacity(trailers.len());
+                let mut headers: SmallVec<HpackHeader, 8> = SmallVec::with_capacity(trailers.len());
                 for (name, value) in trailers.iter() {
                     headers.push(HpackHeader::new(
                         Bytes::copy_from_slice(name.as_str().as_bytes()),
@@ -1080,7 +1079,7 @@ where
             b"503" => Bytes::from_static(b"503"),
             _ => Bytes::copy_from_slice(&status_buf),
         };
-        let mut fields: SmallVec<[HpackHeader; 8]> = SmallVec::with_capacity(headers.len() + 1);
+        let mut fields: SmallVec<HpackHeader, 8> = SmallVec::with_capacity(headers.len() + 1);
         fields.push(HpackHeader::new(
             Bytes::from_static(b":status"),
             status_value,

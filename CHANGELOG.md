@@ -23,7 +23,8 @@
 - The library now accepts `http::StatusCode` instead of a boolean in the error handler function (**breaking change**).
 - The HTTP/1.x server now allows responses to intentionally set `Connection: close` to close HTTP/1.x connections.
 - The HTTP/1.x server now checks the sent response body size against declared `Content-Length` value.
-- The HTTP/1.x server now enforces a chunk size limit of 4096 bytes (similar to `net/http` in Go).
+- The HTTP/1.x server now limits the chunk size read to 4096 bytes (similar to `net/http` in Go), with larger chunks being read every 4096 bytes (not rejected).
+- The HTTP/1.x server now rejects chunks that are not terminated by a CRLF (except for the terminating chunk).
 - The HTTP/1.x server now returns 431 error by default when requests sent too large header block instead of 400.
 - The HTTP/1.x server now strictly rejects requests that are ambiguous about content representation (`Content-Length` and `Transfer-Encoding` headers).
 - The HTTP/2 server now immediately marks streams exceeding the concurrent stream limit as closed.

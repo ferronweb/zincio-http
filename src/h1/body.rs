@@ -105,8 +105,11 @@ where
         would_have_trailers: bool,
         send_continue_body: &Option<Arc<ContinueSignal>>,
         continue_sent: &std::cell::RefCell<bool>,
+        existing_remaining: &mut usize,
     ) -> Result<bytes::Bytes, std::io::Error> {
-        let len = {
+        let len = if *existing_remaining > 0 {
+            *existing_remaining // Read remaining bytes
+        } else {
             let mut len_buf_pos: usize = 0;
             let mut just_started = true;
             loop {
@@ -159,13 +162,7 @@ where
                     let len = usize::from_str_radix(numbers, 16).map_err(|_| {
                         std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid chunk length")
                     })?;
-                    if len > 4096 {
-                        // Similar limit to net/http in Go
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::InvalidData,
-                            "invalid chunk length",
-                        ));
-                    }
+                    *existing_remaining = len;
 
                     // Ignore the trailing CRLF
                     self.read_buf.advance(begin_search + pos + 2);
@@ -185,7 +182,7 @@ where
                 "chunk length too large",
             ));
         };
-        while read < len_plus_two {
+        while read < len_plus_two && (len <= 4096 || read < 4096) {
             let have_to_read_buf = !just_started || self.read_buf.is_empty();
             just_started = false;
             if have_to_read_buf {
@@ -214,11 +211,22 @@ where
                 read += self.read_buf.len();
             }
         }
-        let chunk = self.read_buf.split_to(len).freeze();
+        *existing_remaining = len.saturating_sub(read);
+        let chunk = self.read_buf.split_to(len.min(read)).freeze();
+        if chunk.len() < len {
+            // Chunk not fully read
+            return Ok(chunk);
+        }
         if !chunk.is_empty() {
-            // Ignore the trailing CRLF, except for terminating chunks
+            // Advance the trailing CRLF, except for terminating chunks
             // (this could interfere with trailers)
-            self.read_buf.advance(2);
+            let crlf = self.read_buf.split_to(2).freeze();
+            if crlf != b"\r\n"[..] {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "chunk missing trailing CRLF",
+                ));
+            }
         }
         Ok(chunk)
     }
@@ -331,9 +339,15 @@ where
         continue_sent: &std::cell::RefCell<bool>,
         options: &Http1Options,
     ) -> Result<(), std::io::Error> {
+        let mut existing_remaining = 0;
         loop {
             let chunk = self
-                .read_body_chunk(would_have_trailers, send_continue_body, continue_sent)
+                .read_body_chunk(
+                    would_have_trailers,
+                    send_continue_body,
+                    continue_sent,
+                    &mut existing_remaining,
+                )
                 .await?;
             if chunk.is_empty() {
                 break;

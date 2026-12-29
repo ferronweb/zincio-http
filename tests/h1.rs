@@ -394,6 +394,30 @@ async fn test_chunked_request_trailers() {
 }
 
 #[tokio::test]
+async fn test_chunked_request_large() {
+    on_local(async {
+        let request_wire = format!(
+            "POST / HTTP/1.0\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n{:X}\r\n{}\r\n0\r\n\r\n",
+            8192,
+            "A".repeat(8192)
+        );
+        let (response, result) = round_trip(
+            |req| async {
+                let body = req.into_body().collect().await.unwrap().to_bytes();
+                assert_eq!(&*body, &[b'A'; 8192]);
+                Ok::<_, http::Error>(http::Response::new(Full::new(Bytes::from_static(b""))))
+            },
+            request_wire.as_bytes(),
+        )
+        .await;
+
+        assert!(response.starts_with(b"HTTP/1.0 200 OK\r\n"));
+        result.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn test_upgrade_request() {
     on_local(async {
         let (client_io, server_task) = start(

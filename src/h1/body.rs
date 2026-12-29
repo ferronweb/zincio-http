@@ -182,7 +182,8 @@ where
                 "chunk length too large",
             ));
         };
-        while read < len_plus_two && (len <= 4096 || read < 4096) {
+        // Once all of the data is there, its CRLF is needed too
+        while read < len_plus_two && (len <= 4096 || read < 4096 || read >= len) {
             let have_to_read_buf = !just_started || self.read_buf.is_empty();
             just_started = false;
             if have_to_read_buf {

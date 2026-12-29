@@ -418,6 +418,42 @@ async fn test_chunked_request_large() {
 }
 
 #[tokio::test]
+async fn test_chunked_request_large_split_near_crlf() {
+    on_local(async {
+        for chunk_len in [4095, 4096, 4097, 5000, 8192, 16384] {
+            // How much of the chunk and its CRLF comes with the first write
+            for first_len in [chunk_len - 1, chunk_len, chunk_len + 1, chunk_len + 2] {
+                let (client_io, server_task) =
+                    start_with(65536, Http1Options::new(), move |req| async move {
+                        let body = req.into_body().collect().await.unwrap().to_bytes();
+                        assert_eq!(body, vec![b'A'; chunk_len]);
+                        Ok::<_, http::Error>(http::Response::new(Full::new(Bytes::new())))
+                    })
+                    .await;
+                let (mut reader, mut writer) = tokio::io::split(client_io);
+
+                let head = format!(
+                    "POST / HTTP/1.0\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n{chunk_len:X}\r\n"
+                );
+                let body = format!("{}\r\n0\r\n\r\n", "A".repeat(chunk_len));
+                let (first, rest) = body.as_bytes().split_at(first_len);
+                for part in [head.as_bytes(), first, rest] {
+                    writer.write_all(part).await.unwrap();
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                writer.shutdown().await.unwrap();
+
+                let mut response = Vec::new();
+                reader.read_to_end(&mut response).await.unwrap();
+                assert!(response.starts_with(b"HTTP/1.0 200 OK\r\n"));
+                server_task.await.unwrap().unwrap();
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn test_upgrade_request() {
     on_local(async {
         let (client_io, server_task) = start(

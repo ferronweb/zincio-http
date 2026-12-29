@@ -195,7 +195,6 @@ where
                             .is_some_and(|signal| signal.is_wanted())
                     {
                         *continue_sent = true;
-                        //self.write_100_continue(version).await?;
                     }
                 }
                 let Some(n) = self.fill_buf_or_wanted(send_continue_body).await? else {

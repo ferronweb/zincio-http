@@ -4,7 +4,7 @@
 # websites (through Cloudflare). Its QPACK encoder and loss recovery differ
 # meaningfully from quic-go, aioquic, and quinn.
 
-FROM rust:1.100-bookworm AS build
+FROM rust:1.101-bookworm AS build
 # Install dependencies for build stage of quiche and BoringSSL
 RUN apt-get update && apt-get install -y --no-install-recommends \
         cmake g++ make perl golang pkg-config libclang-dev \

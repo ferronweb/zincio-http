@@ -3,7 +3,7 @@
 # neqo's client is stable and production-hardened (the server side exists only
 # to test the client). It speaks only HTTP/3.
 
-FROM rust:1.100-bookworm AS build
+FROM rust:1.101-bookworm AS build
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential clang cmake pkg-config python3 perl gyp ninja-build \
         libnss3-dev libnspr4-dev zlib1g-dev libclang-dev \
